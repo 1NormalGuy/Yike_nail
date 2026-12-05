@@ -11,7 +11,27 @@ import { Feed } from './Feed';
 
 const WISH_KEY = 'yike-photo-wishes-v2';
 const LEGACY_WISH_KEY = 'yike-wishes-v1';
+const FIRST_CARD_KEY = 'yike-gallery-first-card';
 const PAGE_SIZE = 30;
+
+function newGalleryOrder() {
+  const seed = Math.floor(Math.random() * 0x1_0000_0000);
+  let previousFirst = '';
+  try {
+    previousFirst = sessionStorage.getItem(FIRST_CARD_KEY) ?? '';
+  } catch {
+    // The seeded order also works when session storage is unavailable.
+  }
+  return { seed, previousFirst };
+}
+
+function cardRank(key: string, seed: number) {
+  let hash = seed;
+  for (let index = 0; index < key.length; index++) {
+    hash = Math.imul(hash ^ key.charCodeAt(index), 0x01000193);
+  }
+  return Math.imul(hash ^ (hash >>> 16), 0x85ebca6b) >>> 0;
+}
 
 function migrateWishes(items: Nail[]) {
   const previous = getStored<string[]>(LEGACY_WISH_KEY, []);
@@ -84,6 +104,7 @@ function readLocation() {
 export function Gallery() {
   const [locationState, setLocationState] = useState(readLocation);
   const { filters, playing, startId, startImage } = locationState;
+  const [galleryOrder] = useState(newGalleryOrder);
   const [data, setData] = useState<{ library: Library; catalog: Catalog }>();
   const [error, setError] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -150,7 +171,21 @@ export function Gallery() {
       : nail.images }))
     .filter(entry => entry.images.length), [items, filters, savedWishes]);
   const cards = useMemo(() => results.flatMap(({ nail, images }) =>
-    (filters.wish ? images : images.slice(0, 1)).map(image => ({ nail, image }))), [results, filters.wish]);
+    (filters.wish ? images : images.slice(0, 1)).map(image => {
+      const key = wishKey(nail, image);
+      const rank = key === galleryOrder.previousFirst ? Number.MAX_SAFE_INTEGER : cardRank(key, galleryOrder.seed);
+      return { nail, image, key, rank };
+    })).sort((first, second) => first.rank - second.rank), [results, filters.wish, galleryOrder]);
+
+  const firstCard = cards[0]?.key;
+  useEffect(() => {
+    if (!firstCard || playing) return;
+    try {
+      sessionStorage.setItem(FIRST_CARD_KEY, firstCard);
+    } catch {
+      // Browsing does not depend on saving the previous first card.
+    }
+  }, [firstCard, playing]);
 
   useEffect(() => {
     const tail = sentinel.current;
@@ -265,7 +300,7 @@ export function Gallery() {
 
         {cards.length > 0 ? <>
           <div className="masonry" aria-label="美甲款式">
-            {cards.slice(0, limit).map(({ nail, image }, index) => <NailCard key={wishKey(nail, image)}
+            {cards.slice(0, limit).map(({ nail, image, key }, index) => <NailCard key={key}
               nail={nail} image={image} wished={wished(nail, image)} showSource={filters.wish}
               onWish={() => toggleWish(nail, image)} onOpen={() => setDetail({ nail, image })} eager={index < 5} />)}
           </div>
