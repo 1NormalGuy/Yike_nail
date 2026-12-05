@@ -1,7 +1,1035 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-05T11:10:22.338955+00:00",
+  "updatedAt": "2026-12-05T14:01:40.343473+00:00",
   "items": [
+    {
+      "xhsNoteId": "6aeb0d0d000000000300317c",
+      "sourceUrl": "https://www.xiaohongshu.com/explore/6aeb0d0d000000000300317c?xsec_token=ABwl3O15Z9wm8Jv7UWPlRT8-0HU30v6baaOHfhTP52i3g%3D&xsec_source=pc_share",
+      "sourceType": "image",
+      "title": "拥有了整个冬天的糖炒栗子🌰～",
+      "noteText": "#我的秋季主打色[话题]# #秋冬美甲[话题]# #秋冬范围感[话题]# #迎接秋天的仪式感[话题]# #美甲[话题]# #美甲建构[话题]# #美甲款式分享[话题]# #美甲独特小众[话题]#",
+      "authorName": "不加麻的麻辣烫👀",
+      "customTags": [
+        "我的秋季主打色",
+        "秋冬美甲",
+        "秋冬范围感",
+        "迎接秋天的仪式感",
+        "美甲",
+        "美甲建构",
+        "美甲款式分享",
+        "美甲独特小众"
+      ],
+      "id": "nail_6aeb0d0d000000000300317c",
+      "images": [
+        {
+          "width": 1080,
+          "height": 1433,
+          "dominantColor": "#D6D0C4",
+          "imageId": "00810bb8a502ba416e6f99c9-01",
+          "src": "media/nails/nail_6aeb0d0d000000000300317c/01.webp",
+          "wishlisted": false
+        },
+        {
+          "width": 1080,
+          "height": 1415,
+          "dominantColor": "#0B0B09",
+          "imageId": "78ba7f4cf47fbc5651f11cf6-02",
+          "src": "media/nails/nail_6aeb0d0d000000000300317c/02.webp",
+          "wishlisted": false
+        },
+        {
+          "width": 1080,
+          "height": 1353,
+          "dominantColor": "#D5D3C6",
+          "imageId": "2a9ea9ecc3cf43a4a4c59800-03",
+          "src": "media/nails/nail_6aeb0d0d000000000300317c/03.webp",
+          "wishlisted": false
+        },
+        {
+          "width": 1080,
+          "height": 1416,
+          "dominantColor": "#91806C",
+          "imageId": "7ded969779fa0788c26634c3-04",
+          "src": "media/nails/nail_6aeb0d0d000000000300317c/04.webp",
+          "wishlisted": false
+        },
+        {
+          "width": 1080,
+          "height": 1373,
+          "dominantColor": "#A08670",
+          "imageId": "85ef3222e91e18134c75ccd5-05",
+          "src": "media/nails/nail_6aeb0d0d000000000300317c/05.webp",
+          "wishlisted": false
+        },
+        {
+          "width": 1080,
+          "height": 1438,
+          "dominantColor": "#693F1E",
+          "imageId": "51865edb9f153131cb21c4e9-06",
+          "src": "media/nails/nail_6aeb0d0d000000000300317c/06.webp",
+          "wishlisted": false
+        },
+        {
+          "width": 1080,
+          "height": 1440,
+          "dominantColor": "#855941",
+          "imageId": "1c5533abc955b9c96c14a1fb-07",
+          "src": "media/nails/nail_6aeb0d0d000000000300317c/07.webp",
+          "wishlisted": false
+        },
+        {
+          "width": 1080,
+          "height": 1404,
+          "dominantColor": "#181610",
+          "imageId": "143bd37e50b4b4f5d1b2e60a-08",
+          "src": "media/nails/nail_6aeb0d0d000000000300317c/08.webp",
+          "wishlisted": false
+        },
+        {
+          "width": 1080,
+          "height": 1428,
+          "dominantColor": "#4F3215",
+          "imageId": "d2985b52cfdaaafa8240abad-09",
+          "src": "media/nails/nail_6aeb0d0d000000000300317c/09.webp",
+          "wishlisted": false
+        },
+        {
+          "width": 1080,
+          "height": 1428,
+          "dominantColor": "#756C6A",
+          "imageId": "c08baf3c48956f6df3296cd4-10",
+          "src": "media/nails/nail_6aeb0d0d000000000300317c/10.webp",
+          "wishlisted": false
+        },
+        {
+          "width": 1080,
+          "height": 1436,
+          "dominantColor": "#544A40",
+          "imageId": "2b37c7bd17b1bb1c16e66caa-11",
+          "src": "media/nails/nail_6aeb0d0d000000000300317c/11.webp",
+          "wishlisted": false
+        },
+        {
+          "width": 1080,
+          "height": 1428,
+          "dominantColor": "#746353",
+          "imageId": "56291304bd90b25d4767bc5d-12",
+          "src": "media/nails/nail_6aeb0d0d000000000300317c/12.webp",
+          "wishlisted": false
+        },
+        {
+          "width": 1080,
+          "height": 1410,
+          "dominantColor": "#846342",
+          "imageId": "7d84bbc0a4ee40c4eec2c762-13",
+          "src": "media/nails/nail_6aeb0d0d000000000300317c/13.webp",
+          "wishlisted": false
+        }
+      ],
+      "palette": [
+        "#D6D0C4",
+        "#B79E8A",
+        "#291E14"
+      ],
+      "taxonomy": {
+        "styles": [],
+        "shapes": [],
+        "moods": [
+          "秋冬氛围"
+        ]
+      },
+      "createdAt": "2026-12-05T14:01:40.326713+00:00",
+      "updatedAt": "2026-12-05T14:01:40.326713+00:00"
+    },
+    {
+      "xhsNoteId": "6ad23ba40000000002012d06",
+      "sourceUrl": "https://www.xiaohongshu.com/explore/6ad23ba40000000002012d06?xsec_token=ABFxDnt778AnwRbzk8QMYDsk6F0-Or4Olwec4ZNyW22Yw%3D&xsec_source=pc_share",
+      "sourceType": "image",
+      "title": "干干净净的看的好舒服",
+      "noteText": "纯欲裸色#干净的颜色[话题]# #简单即高级[话题]# #纯色美甲[话题]# #裸色美甲[话题]# #本甲裸色[话题]# #显白美甲[话题]# #温州美甲[话题]# #瓯海美甲[话题]# #娄桥美甲[话题]# #ins风美甲[话题]#",
+      "authorName": "lilii_nail",
+      "customTags": [
+        "干净的颜色",
+        "简单即高级",
+        "纯色美甲",
+        "裸色美甲",
+        "本甲裸色",
+        "显白美甲",
+        "温州美甲",
+        "瓯海美甲",
+        "娄桥美甲",
+        "ins风美甲"
+      ],
+      "id": "nail_6ad23ba40000000002012d06",
+      "images": [
+        {
+          "width": 1080,
+          "height": 1440,
+          "dominantColor": "#000001",
+          "imageId": "fd1fe7c9c48aa957d689ab03-01",
+          "src": "media/nails/nail_6ad23ba40000000002012d06/01.webp",
+          "wishlisted": false
+        },
+        {
+          "width": 1080,
+          "height": 1440,
+          "dominantColor": "#000001",
+          "imageId": "20f398e81a023e7a841a671a-02",
+          "src": "media/nails/nail_6ad23ba40000000002012d06/02.webp",
+          "wishlisted": false
+        },
+        {
+          "width": 1080,
+          "height": 1440,
+          "dominantColor": "#000002",
+          "imageId": "b2c5a2c502ce4b804ca3735a-03",
+          "src": "media/nails/nail_6ad23ba40000000002012d06/03.webp",
+          "wishlisted": false
+        }
+      ],
+      "palette": [
+        "#000001",
+        "#C6BDAD",
+        "#B08C7B"
+      ],
+      "taxonomy": {
+        "styles": [
+          "极简纯色"
+        ],
+        "shapes": [],
+        "moods": [
+          "温柔通勤",
+          "约会纯欲"
+        ]
+      },
+      "createdAt": "2026-12-05T14:01:10.925926+00:00",
+      "updatedAt": "2026-12-05T14:01:10.925926+00:00"
+    },
+    {
+      "xhsNoteId": "6a91567d000000001f003fbb",
+      "sourceUrl": "https://www.xiaohongshu.com/explore/6a91567d000000001f003fbb?xsec_token=ABqNjKMalePAG9GvhE3G2mGLFGAmG4Tw2UVhh5butBLSU%3D&xsec_source=pc_share",
+      "sourceType": "image",
+      "title": "原来简简单单蹭个粉是这么的自然高级～",
+      "noteText": "#美甲控[话题]# #高级显白美甲[话题]# #氛围感美甲[话题]# #裸色系[话题]# #百搭美甲[话题]# #蹭粉美甲[话题]# #神仙美甲[话题]# #日常通勤美甲[话题]# #干净美甲[话题]# #极简美甲[话题]#",
+      "authorName": "芝士芭乐",
+      "customTags": [
+        "美甲控",
+        "高级显白美甲",
+        "氛围感美甲",
+        "裸色系",
+        "百搭美甲",
+        "蹭粉美甲",
+        "神仙美甲",
+        "日常通勤美甲",
+        "干净美甲",
+        "极简美甲"
+      ],
+      "id": "nail_6a91567d000000001f003fbb",
+      "images": [
+        {
+          "width": 1080,
+          "height": 1440,
+          "dominantColor": "#2A1A10",
+          "imageId": "200e9fec5f8365b3c70d1b1c-01",
+          "src": "media/nails/nail_6a91567d000000001f003fbb/01.webp",
+          "wishlisted": false
+        },
+        {
+          "width": 1080,
+          "height": 1440,
+          "dominantColor": "#8B522F",
+          "imageId": "49cb182dc837259cc0c200b3-02",
+          "src": "media/nails/nail_6a91567d000000001f003fbb/02.webp",
+          "wishlisted": false
+        },
+        {
+          "width": 1080,
+          "height": 1440,
+          "dominantColor": "#7D4720",
+          "imageId": "0375f9eae48fc7b204aab97a-03",
+          "src": "media/nails/nail_6a91567d000000001f003fbb/03.webp",
+          "wishlisted": false
+        },
+        {
+          "width": 1080,
+          "height": 1440,
+          "dominantColor": "#925832",
+          "imageId": "b877fb02c3a43670c66eda9e-04",
+          "src": "media/nails/nail_6a91567d000000001f003fbb/04.webp",
+          "wishlisted": false
+        }
+      ],
+      "palette": [
+        "#2A1A10",
+        "#864922",
+        "#A55D36"
+      ],
+      "taxonomy": {
+        "styles": [
+          "极简纯色"
+        ],
+        "shapes": [],
+        "moods": [
+          "温柔通勤"
+        ]
+      },
+      "createdAt": "2026-12-05T14:00:53.992806+00:00",
+      "updatedAt": "2026-12-05T14:00:53.992806+00:00"
+    },
+    {
+      "xhsNoteId": "6abde4f2000000001500d8e3",
+      "sourceUrl": "https://www.xiaohongshu.com/explore/6abde4f2000000001500d8e3?xsec_token=AB4eKHqiDU_6n1DhO6bpUhZwCccHkq5v3F8rBFO0r3ImM%3D&xsec_source=pc_share",
+      "sourceType": "image",
+      "title": "盲做不翻车｜被问爆的裸色美甲合集",
+      "noteText": "真的会反复爱上裸色系美甲[色色R]\n不喜欢太花哨款式的姐妹\n这组九宫格一定要码住❗\n\t\n从干净纯色到带精致小细节的款式\n长短甲型都有参考\n白开水质感温柔又大方🦢\n不会给人很强的距离感\n\t\n不管是日常出门还是上班做这款都很得体\n耐看又不容易看腻👀\n\t\n选择困难的可以直接保存，做美甲拿给美甲师参考超合适\n想看更多款式和美甲细节的宝子\n可以去我的收藏夹看看，已经整理好啦\n\t\n#裸色美甲[话题]##美甲合集[话题]##白开水美甲[话题]##通勤美甲[话题]##温柔美甲[话题]##秋冬美甲[话题]##本甲美甲[话题]##美甲灵感[话题]##气质美甲[话题]# #美甲分享[话题]#",
+      "authorName": "阿晴不止晴",
+      "customTags": [
+        "裸色美甲",
+        "美甲合集",
+        "白开水美甲",
+        "通勤美甲",
+        "温柔美甲",
+        "秋冬美甲",
+        "本甲美甲",
+        "美甲灵感",
+        "气质美甲",
+        "美甲分享"
+      ],
+      "id": "nail_6abde4f2000000001500d8e3",
+      "images": [
+        {
+          "width": 1080,
+          "height": 1440,
+          "dominantColor": "#93776D",
+          "imageId": "472cf28a03c89f27aba71fed-01",
+          "src": "media/nails/nail_6abde4f2000000001500d8e3/01.webp",
+          "wishlisted": false
+        },
+        {
+          "width": 1080,
+          "height": 1440,
+          "dominantColor": "#502513",
+          "imageId": "fd0a026975b64acd657767ec-02",
+          "src": "media/nails/nail_6abde4f2000000001500d8e3/02.webp",
+          "wishlisted": false
+        },
+        {
+          "width": 1080,
+          "height": 1440,
+          "dominantColor": "#502513",
+          "imageId": "70cdf4c409bf4cda9e644182-03",
+          "src": "media/nails/nail_6abde4f2000000001500d8e3/03.webp",
+          "wishlisted": false
+        },
+        {
+          "width": 1080,
+          "height": 1440,
+          "dominantColor": "#4F2410",
+          "imageId": "0d266515b0b6ab2e1850fa6c-04",
+          "src": "media/nails/nail_6abde4f2000000001500d8e3/04.webp",
+          "wishlisted": false
+        },
+        {
+          "width": 1080,
+          "height": 1440,
+          "dominantColor": "#502513",
+          "imageId": "c7acf0044f7676c04fb41dcc-05",
+          "src": "media/nails/nail_6abde4f2000000001500d8e3/05.webp",
+          "wishlisted": false
+        },
+        {
+          "width": 1080,
+          "height": 1440,
+          "dominantColor": "#502513",
+          "imageId": "979e711fcc0d512357521e4f-06",
+          "src": "media/nails/nail_6abde4f2000000001500d8e3/06.webp",
+          "wishlisted": false
+        },
+        {
+          "width": 1080,
+          "height": 1440,
+          "dominantColor": "#502513",
+          "imageId": "1c01a4b39ffaa2a4b2143f48-07",
+          "src": "media/nails/nail_6abde4f2000000001500d8e3/07.webp",
+          "wishlisted": false
+        },
+        {
+          "width": 1080,
+          "height": 1440,
+          "dominantColor": "#502513",
+          "imageId": "fa431d59af4802e20b2f1ed3-08",
+          "src": "media/nails/nail_6abde4f2000000001500d8e3/08.webp",
+          "wishlisted": false
+        },
+        {
+          "width": 1080,
+          "height": 1440,
+          "dominantColor": "#502513",
+          "imageId": "ae253d299dfc998d346b01b8-09",
+          "src": "media/nails/nail_6abde4f2000000001500d8e3/09.webp",
+          "wishlisted": false
+        },
+        {
+          "width": 1080,
+          "height": 1440,
+          "dominantColor": "#502513",
+          "imageId": "c8b8f9423b30eef9e2fde49a-10",
+          "src": "media/nails/nail_6abde4f2000000001500d8e3/10.webp",
+          "wishlisted": false
+        }
+      ],
+      "palette": [
+        "#93776D",
+        "#B9A9A0",
+        "#684C43"
+      ],
+      "taxonomy": {
+        "styles": [
+          "极简纯色"
+        ],
+        "shapes": [
+          "短圆甲"
+        ],
+        "moods": [
+          "秋冬氛围",
+          "温柔通勤"
+        ]
+      },
+      "createdAt": "2026-12-05T13:58:16.875818+00:00",
+      "updatedAt": "2026-12-05T13:58:16.875818+00:00"
+    },
+    {
+      "xhsNoteId": "6ad37b05000000001802efae",
+      "sourceUrl": "https://www.xiaohongshu.com/explore/6ad37b05000000001802efae?xsec_token=ABMYd5GMJw289N8hrCfVqRcfmvz_RvEPsF3jA5WpfFnes%3D&xsec_source=pc_share",
+      "sourceType": "image",
+      "title": "4款永不出错通勤纯色美甲✨懒人直接抄",
+      "noteText": "整理了4个反复回购的纯色💅\n都是低饱和通透挂，长椭圆甲型巨显手细\n没有复杂钻饰，干净亮面质感\n素颜、上课、上班都毫无压力\n低调提气色，属于越看越耐看类型\n#纯色美甲[话题]# #通勤美甲[话题]# #简约纯色[话题]#",
+      "authorName": "意大利的蜗牛",
+      "customTags": [
+        "纯色美甲",
+        "通勤美甲",
+        "简约纯色"
+      ],
+      "id": "nail_6ad37b05000000001802efae",
+      "images": [
+        {
+          "width": 1080,
+          "height": 1347,
+          "dominantColor": "#96795E",
+          "imageId": "81e4bccdef8c211aba0c23e7-01",
+          "src": "media/nails/nail_6ad37b05000000001802efae/01.webp",
+          "wishlisted": false
+        },
+        {
+          "width": 1080,
+          "height": 1440,
+          "dominantColor": "#EBD3BC",
+          "imageId": "5197976daa5c8ba8453ae077-02",
+          "src": "media/nails/nail_6ad37b05000000001802efae/02.webp",
+          "wishlisted": false
+        },
+        {
+          "width": 1080,
+          "height": 1440,
+          "dominantColor": "#E6E0D1",
+          "imageId": "716661dc31ce861583064abc-03",
+          "src": "media/nails/nail_6ad37b05000000001802efae/03.webp",
+          "wishlisted": false
+        },
+        {
+          "width": 1080,
+          "height": 1440,
+          "dominantColor": "#8F7A60",
+          "imageId": "7c0237b0b0813dc1dfb2f7f6-04",
+          "src": "media/nails/nail_6ad37b05000000001802efae/04.webp",
+          "wishlisted": false
+        }
+      ],
+      "palette": [
+        "#96795E",
+        "#D6BFAD",
+        "#B59179"
+      ],
+      "taxonomy": {
+        "styles": [
+          "极简纯色"
+        ],
+        "shapes": [
+          "椭圆甲"
+        ],
+        "moods": [
+          "温柔通勤"
+        ]
+      },
+      "createdAt": "2026-12-05T13:57:56.069711+00:00",
+      "updatedAt": "2026-12-05T13:57:56.069711+00:00"
+    },
+    {
+      "xhsNoteId": "6acba11d000000001500fed3",
+      "sourceUrl": "https://www.xiaohongshu.com/explore/6acba11d000000001500fed3?xsec_token=ABZpZE8WN66aN8HUQ2laEWWq_YoIQMOo6DmjNMlDlPBuI%3D&xsec_source=pc_share",
+      "sourceType": "image",
+      "title": "裸色美甲💅🏻好喜欢😍",
+      "noteText": "裸粉奶茶珠光方圆美甲｜清冷通勤显白款\n裸粉奶茶色温柔低调，通透亮面干净高级，细腻珠光增添柔润光泽，方圆甲型修饰手型且适合日常，清冷简约又不挑穿搭，通勤、约会都很合适。 #裸粉美甲[话题]# #奶茶色美甲[话题]# #珠光美甲[话题]# #方圆甲[话题]# #亮面美甲[话题]# #清冷感[话题]# #通勤美甲[话题]# #显白美甲[话题]# #温柔美甲[话题]# #纯色美甲[话题]# #简约美甲",
+      "authorName": "青提粒粒",
+      "customTags": [
+        "裸粉美甲",
+        "奶茶色美甲",
+        "珠光美甲",
+        "方圆甲",
+        "亮面美甲",
+        "清冷感",
+        "通勤美甲",
+        "显白美甲",
+        "温柔美甲",
+        "纯色美甲"
+      ],
+      "id": "nail_6acba11d000000001500fed3",
+      "images": [
+        {
+          "width": 1080,
+          "height": 1440,
+          "dominantColor": "#AE9089",
+          "imageId": "3a8bdce8d4b9a1fe45025a46-01",
+          "src": "media/nails/nail_6acba11d000000001500fed3/01.webp",
+          "wishlisted": false
+        },
+        {
+          "width": 1080,
+          "height": 1440,
+          "dominantColor": "#B4BDC3",
+          "imageId": "d9c2dfe6f839a50623b67ae4-02",
+          "src": "media/nails/nail_6acba11d000000001500fed3/02.webp",
+          "wishlisted": false
+        }
+      ],
+      "palette": [
+        "#AE9089",
+        "#C3ACA6",
+        "#BBC6CC"
+      ],
+      "taxonomy": {
+        "styles": [
+          "极简纯色"
+        ],
+        "shapes": [
+          "短方圆"
+        ],
+        "moods": [
+          "温柔通勤",
+          "约会纯欲"
+        ]
+      },
+      "createdAt": "2026-12-05T13:57:31.222611+00:00",
+      "updatedAt": "2026-12-05T13:57:31.222611+00:00"
+    },
+    {
+      "xhsNoteId": "6a8d9588000000002a03f0d4",
+      "sourceUrl": "https://www.xiaohongshu.com/explore/6a8d9588000000002a03f0d4?xsec_token=AB7uFsFJnuVszcpsDf_6jUS19zo9fHVEf0tHnL8b0KABA%3D&xsec_source=pc_share",
+      "sourceType": "image",
+      "title": "秋天的纯色美拉德色系",
+      "noteText": "是焦糖色和米白色哦～\n大家可以自己去店里或者自己的甲油试色[飞吻R]#美甲[话题]# #奶茶色美甲[话题]# #奶咖色系[话题]# #焦糖色美甲[话题]# #美拉德色系美甲[话题]# #短甲本甲[话题]# #纯色美甲[话题]#",
+      "authorName": "腰果会上岸的",
+      "customTags": [
+        "美甲",
+        "奶茶色美甲",
+        "奶咖色系",
+        "焦糖色美甲",
+        "美拉德色系美甲",
+        "短甲本甲",
+        "纯色美甲"
+      ],
+      "id": "nail_6a8d9588000000002a03f0d4",
+      "images": [
+        {
+          "width": 1080,
+          "height": 1440,
+          "dominantColor": "#121706",
+          "imageId": "11799bf3a7e38272eaf74422-01",
+          "src": "media/nails/nail_6a8d9588000000002a03f0d4/01.webp",
+          "wishlisted": false
+        }
+      ],
+      "palette": [
+        "#121706",
+        "#332313",
+        "#415225"
+      ],
+      "taxonomy": {
+        "styles": [
+          "极简纯色"
+        ],
+        "shapes": [
+          "短圆甲"
+        ],
+        "moods": [
+          "秋冬氛围"
+        ]
+      },
+      "createdAt": "2026-12-05T13:56:52.377527+00:00",
+      "updatedAt": "2026-12-05T13:56:52.377527+00:00"
+    },
+    {
+      "xhsNoteId": "69bbfc55000000002800b6d6",
+      "sourceUrl": "https://www.xiaohongshu.com/explore/69bbfc55000000002800b6d6?xsec_token=ABRndVG7H1csu5GGx86TMlK8k-WvM8NNTQYPP0sWhxEEc%3D&xsec_source=pc_share",
+      "sourceType": "image",
+      "title": "裸色美甲 | 超显白的裸色美甲",
+      "noteText": "#高级显白美甲[话题]# #百搭美甲[话题]# #气质美甲[话题]# #裸色美甲[话题]# #裸色系[话题]# #简单美甲[话题]# #美甲的尽头[话题]# #温柔美甲[话题]# #日常通勤美甲[话题]#",
+      "authorName": "巴比美甲",
+      "customTags": [
+        "高级显白美甲",
+        "百搭美甲",
+        "气质美甲",
+        "裸色美甲",
+        "裸色系",
+        "简单美甲",
+        "美甲的尽头",
+        "温柔美甲",
+        "日常通勤美甲"
+      ],
+      "id": "nail_69bbfc55000000002800b6d6",
+      "images": [
+        {
+          "width": 1080,
+          "height": 1543,
+          "dominantColor": "#1B181B",
+          "imageId": "f770177ba710682a1659c50b-01",
+          "src": "media/nails/nail_69bbfc55000000002800b6d6/01.webp",
+          "wishlisted": false
+        },
+        {
+          "width": 1080,
+          "height": 1548,
+          "dominantColor": "#1D1D24",
+          "imageId": "135df599863e7a6876bb84be-02",
+          "src": "media/nails/nail_69bbfc55000000002800b6d6/02.webp",
+          "wishlisted": false
+        }
+      ],
+      "palette": [
+        "#1B181B",
+        "#E6E0D7",
+        "#D9BDB4"
+      ],
+      "taxonomy": {
+        "styles": [],
+        "shapes": [],
+        "moods": [
+          "温柔通勤"
+        ]
+      },
+      "createdAt": "2026-12-05T13:56:04.294247+00:00",
+      "updatedAt": "2026-12-05T13:56:04.294247+00:00"
+    },
+    {
+      "xhsNoteId": "6a9cde3d000000002601b95d",
+      "sourceUrl": "https://www.xiaohongshu.com/explore/6a9cde3d000000002601b95d?xsec_token=ABqU8k_FVz8YNtSrxtdyd13yoR7I0KdS-qZm-Qd3MASpM%3D&xsec_source=pc_share",
+      "sourceType": "image",
+      "title": "低调耐看｜纯色跳色本甲，上班也能做",
+      "noteText": "简约才是yyds！两指跳色纯色本甲合集💅\n不用复杂钻饰，靠配色就很有氛围感\n短本甲友好，不挑甲型，日常、通勤完全适配\n低饱和色系，温柔又显手干净\n纠结做什么款式，直接存图拿给美甲师参考📸\n#跳色美甲[话题]# #纯色美甲[话题]# #美甲的尽头是纯色[话题]# #日常通勤美甲[话题]# #简单美甲[话题]#",
+      "authorName": "想穿小吊带",
+      "customTags": [
+        "跳色美甲",
+        "纯色美甲",
+        "美甲的尽头是纯色",
+        "日常通勤美甲",
+        "简单美甲"
+      ],
+      "id": "nail_6a9cde3d000000002601b95d",
+      "images": [
+        {
+          "width": 1080,
+          "height": 1440,
+          "dominantColor": "#2C2522",
+          "imageId": "b1e2e91dedb0a9cb6eaff425-01",
+          "src": "media/nails/nail_6a9cde3d000000002601b95d/01.webp",
+          "wishlisted": false
+        },
+        {
+          "width": 1105,
+          "height": 1080,
+          "dominantColor": "#CECCC5",
+          "imageId": "a3827c6aee4809b21ab800f5-02",
+          "src": "media/nails/nail_6a9cde3d000000002601b95d/02.webp",
+          "wishlisted": false
+        },
+        {
+          "width": 1101,
+          "height": 1080,
+          "dominantColor": "#E9CCBD",
+          "imageId": "e9dd46bc7e1091f9fff557eb-03",
+          "src": "media/nails/nail_6a9cde3d000000002601b95d/03.webp",
+          "wishlisted": false
+        },
+        {
+          "width": 1080,
+          "height": 1399,
+          "dominantColor": "#B1ABA4",
+          "imageId": "e8d2dc459c711243d6246582-04",
+          "src": "media/nails/nail_6a9cde3d000000002601b95d/04.webp",
+          "wishlisted": false
+        },
+        {
+          "width": 1080,
+          "height": 1406,
+          "dominantColor": "#090F18",
+          "imageId": "2d443df067422ab0beeed019-05",
+          "src": "media/nails/nail_6a9cde3d000000002601b95d/05.webp",
+          "wishlisted": false
+        },
+        {
+          "width": 1094,
+          "height": 1080,
+          "dominantColor": "#B7B3AC",
+          "imageId": "76354076ba94498400a259c4-06",
+          "src": "media/nails/nail_6a9cde3d000000002601b95d/06.webp",
+          "wishlisted": false
+        },
+        {
+          "width": 1101,
+          "height": 1080,
+          "dominantColor": "#C3C6C7",
+          "imageId": "cb6658fd9d9301a2f527995d-07",
+          "src": "media/nails/nail_6a9cde3d000000002601b95d/07.webp",
+          "wishlisted": false
+        },
+        {
+          "width": 1130,
+          "height": 1080,
+          "dominantColor": "#121111",
+          "imageId": "a8c6730e737690e8acc3e7f5-08",
+          "src": "media/nails/nail_6a9cde3d000000002601b95d/08.webp",
+          "wishlisted": false
+        },
+        {
+          "width": 1087,
+          "height": 1080,
+          "dominantColor": "#9A8676",
+          "imageId": "fe0bccd59729a7b3d9f01a66-09",
+          "src": "media/nails/nail_6a9cde3d000000002601b95d/09.webp",
+          "wishlisted": false
+        },
+        {
+          "width": 1087,
+          "height": 1080,
+          "dominantColor": "#8A6757",
+          "imageId": "54da4b283ce0885b160d1028-10",
+          "src": "media/nails/nail_6a9cde3d000000002601b95d/10.webp",
+          "wishlisted": false
+        }
+      ],
+      "palette": [
+        "#2C2522",
+        "#8D6D5E",
+        "#C3A495"
+      ],
+      "taxonomy": {
+        "styles": [
+          "极简纯色"
+        ],
+        "shapes": [],
+        "moods": [
+          "温柔通勤"
+        ]
+      },
+      "createdAt": "2026-12-05T13:55:21.680732+00:00",
+      "updatedAt": "2026-12-05T13:55:21.680732+00:00"
+    },
+    {
+      "xhsNoteId": "6ac4df3e000000001500c719",
+      "sourceUrl": "https://www.xiaohongshu.com/explore/6ac4df3e000000001500c719?xsec_token=ABL2FOZnqyZszqbEXa1cROGh4g1Ovn4oONuO36uTQG550%3D&xsec_source=pc_share",
+      "sourceType": "image",
+      "title": "速存︳韩系纯色美甲必吃榜✨美女味巨浓",
+      "noteText": "整理了7款超韩的纯色美甲，低调不夸张，上课、日常出门都适配，秋冬搭毛衣巨好看！\n\t\n都是很耐看的纯色款，给想做纯色美甲的女孩们提供参考～\n#美甲[话题]##纯色美甲[话题]##秋冬美甲[话题]# #韩系美甲[话题]# #显白美甲[话题]##美甲合集[话题]##简约美甲[话题]##美甲的尽头是纯色[话题]# #关于出片的一切bot[话题]#",
+      "authorName": "关于出片的一切bot",
+      "customTags": [
+        "美甲",
+        "纯色美甲",
+        "秋冬美甲",
+        "韩系美甲",
+        "显白美甲",
+        "美甲合集",
+        "简约美甲",
+        "美甲的尽头是纯色",
+        "关于出片的一切bot"
+      ],
+      "id": "nail_6ac4df3e000000001500c719",
+      "images": [
+        {
+          "width": 1080,
+          "height": 1440,
+          "dominantColor": "#090A0C",
+          "imageId": "9ab60c22fbe1ddc603e9726f-01",
+          "src": "media/nails/nail_6ac4df3e000000001500c719/01.webp",
+          "wishlisted": false
+        },
+        {
+          "width": 1080,
+          "height": 1440,
+          "dominantColor": "#FFF3F7",
+          "imageId": "b94e0658d91d0fd34d99e6f7-02",
+          "src": "media/nails/nail_6ac4df3e000000001500c719/02.webp",
+          "wishlisted": false
+        },
+        {
+          "width": 1080,
+          "height": 1440,
+          "dominantColor": "#FFF3F7",
+          "imageId": "31da7e955cb24d73612c4c79-03",
+          "src": "media/nails/nail_6ac4df3e000000001500c719/03.webp",
+          "wishlisted": false
+        },
+        {
+          "width": 1080,
+          "height": 1440,
+          "dominantColor": "#FFF3F7",
+          "imageId": "62cdc1f78e05fc0a8067d44e-04",
+          "src": "media/nails/nail_6ac4df3e000000001500c719/04.webp",
+          "wishlisted": false
+        },
+        {
+          "width": 1080,
+          "height": 1440,
+          "dominantColor": "#D3D2D0",
+          "imageId": "e0d1c7418a2a3254902824cb-05",
+          "src": "media/nails/nail_6ac4df3e000000001500c719/05.webp",
+          "wishlisted": false
+        },
+        {
+          "width": 1080,
+          "height": 1440,
+          "dominantColor": "#FFF3F7",
+          "imageId": "ce64f37c4f7f1b2085b6fb73-06",
+          "src": "media/nails/nail_6ac4df3e000000001500c719/06.webp",
+          "wishlisted": false
+        },
+        {
+          "width": 1080,
+          "height": 1440,
+          "dominantColor": "#FFF3F7",
+          "imageId": "f648ce49362b3fece89d31dd-07",
+          "src": "media/nails/nail_6ac4df3e000000001500c719/07.webp",
+          "wishlisted": false
+        },
+        {
+          "width": 1080,
+          "height": 1440,
+          "dominantColor": "#FFF3F7",
+          "imageId": "ae360500e1efea88bbd9154f-08",
+          "src": "media/nails/nail_6ac4df3e000000001500c719/08.webp",
+          "wishlisted": false
+        }
+      ],
+      "palette": [
+        "#090A0C",
+        "#D4BBB0",
+        "#75655D"
+      ],
+      "taxonomy": {
+        "styles": [
+          "极简纯色"
+        ],
+        "shapes": [],
+        "moods": [
+          "秋冬氛围",
+          "温柔通勤"
+        ]
+      },
+      "createdAt": "2026-12-05T13:52:34.995799+00:00",
+      "updatedAt": "2026-12-05T13:52:34.995799+00:00"
+    },
+    {
+      "xhsNoteId": "6a9f75ad0000000029019495",
+      "sourceUrl": "https://www.xiaohongshu.com/explore/6a9f75ad0000000029019495?xsec_token=ABUegVXJs2OjJZI1VOkFD-PNNBrsOxYJC6x4ZQ0VqXxRw%3D&xsec_source=pc_share",
+      "sourceType": "image",
+      "title": "就这个红，显白到冒火🔥",
+      "noteText": "#显白天花板[话题]# #红色美甲[话题]#",
+      "authorName": "小小鳄鱼🐊",
+      "customTags": [
+        "显白天花板",
+        "红色美甲"
+      ],
+      "id": "nail_6a9f75ad0000000029019495",
+      "images": [
+        {
+          "width": 1080,
+          "height": 1440,
+          "dominantColor": "#100E0E",
+          "imageId": "ba79bd4f418e597206f50b61-01",
+          "src": "media/nails/nail_6a9f75ad0000000029019495/01.webp",
+          "wishlisted": false
+        },
+        {
+          "width": 1080,
+          "height": 1440,
+          "dominantColor": "#151313",
+          "imageId": "245b32c1810a7092f3003fb0-02",
+          "src": "media/nails/nail_6a9f75ad0000000029019495/02.webp",
+          "wishlisted": false
+        },
+        {
+          "width": 1080,
+          "height": 1440,
+          "dominantColor": "#998672",
+          "imageId": "0634d2f12b786e5586c59396-03",
+          "src": "media/nails/nail_6a9f75ad0000000029019495/03.webp",
+          "wishlisted": false
+        },
+        {
+          "width": 1080,
+          "height": 1440,
+          "dominantColor": "#0D0D0E",
+          "imageId": "3dfa8413e2d3c361cf6fac97-04",
+          "src": "media/nails/nail_6a9f75ad0000000029019495/04.webp",
+          "wishlisted": false
+        }
+      ],
+      "palette": [
+        "#100E0E",
+        "#A98E77",
+        "#D4B19C"
+      ],
+      "taxonomy": {
+        "styles": [],
+        "shapes": [],
+        "moods": []
+      },
+      "createdAt": "2026-12-05T13:52:02.606250+00:00",
+      "updatedAt": "2026-12-05T13:52:02.606250+00:00"
+    },
+    {
+      "xhsNoteId": "6b0960130000000016031232",
+      "sourceUrl": "https://www.xiaohongshu.com/explore/6b0960130000000016031232?xsec_token=ABEtyn5IpKm7Y5ScfawjBwyVA1DF3vkohjGThUEZobI1c%3D&xsec_source=pc_share",
+      "sourceType": "image",
+      "title": "这个颜色真的有点高级",
+      "noteText": "最近很爱这种咖啡棕，纯色和猫眼渐变搭起来特别耐看。短方圆甲型日常又干净，棕调显手白\n#美甲分享[话题]# #短方圆美甲[话题]# #咖啡棕美甲[话题]# #猫眼美甲[话题]# #显手白美甲[话题]# #秋冬美甲[话题]# #日常美甲[话题]# #温柔美甲[话题]# #纯色美甲[话题]# #亲手晒美甲[话题]#",
+      "authorName": "牛油果不油",
+      "customTags": [
+        "美甲分享",
+        "短方圆美甲",
+        "咖啡棕美甲",
+        "猫眼美甲",
+        "显手白美甲",
+        "秋冬美甲",
+        "日常美甲",
+        "温柔美甲",
+        "纯色美甲",
+        "亲手晒美甲"
+      ],
+      "id": "nail_6b0960130000000016031232",
+      "images": [
+        {
+          "width": 1080,
+          "height": 1440,
+          "dominantColor": "#C0A893",
+          "imageId": "9dda6c6ecaf6f89c273e9c14-01",
+          "src": "media/nails/nail_6b0960130000000016031232/01.webp",
+          "wishlisted": false
+        },
+        {
+          "width": 1080,
+          "height": 1440,
+          "dominantColor": "#C3AFA1",
+          "imageId": "25d5a142c99c168c6429c87c-02",
+          "src": "media/nails/nail_6b0960130000000016031232/02.webp",
+          "wishlisted": false
+        }
+      ],
+      "palette": [
+        "#C0A893",
+        "#6E3C2C",
+        "#B99380"
+      ],
+      "taxonomy": {
+        "styles": [
+          "猫眼极光",
+          "渐变腮红",
+          "极简纯色"
+        ],
+        "shapes": [
+          "短方圆"
+        ],
+        "moods": [
+          "秋冬氛围",
+          "温柔通勤"
+        ]
+      },
+      "createdAt": "2026-12-05T13:51:38.567002+00:00",
+      "updatedAt": "2026-12-05T13:51:38.567002+00:00"
+    },
+    {
+      "xhsNoteId": "6ad7395000000000280388c2",
+      "sourceUrl": "https://www.xiaohongshu.com/explore/6ad7395000000000280388c2?xsec_token=ABn59uQc80Xh3HEmxppTJbqGCHNrIML23tp_kNI2OUbig%3D&xsec_source=pc_share",
+      "sourceType": "image",
+      "title": "纯色美甲五选一",
+      "noteText": "哪个好看一点[害羞R]\n\t\n#纯色美甲[话题]# #美甲[话题]# #美甲的尽头是纯色[话题]# #显白美甲[话题]# #单色美甲[话题]# #好看的美甲[话题]# #帮我选美甲[话题]#",
+      "authorName": "77",
+      "customTags": [
+        "纯色美甲",
+        "美甲",
+        "美甲的尽头是纯色",
+        "显白美甲",
+        "单色美甲",
+        "好看的美甲",
+        "帮我选美甲"
+      ],
+      "id": "nail_6ad7395000000000280388c2",
+      "images": [
+        {
+          "width": 752,
+          "height": 1000,
+          "dominantColor": "#725140",
+          "imageId": "22c272a765132c21472b99f9-01",
+          "src": "media/nails/nail_6ad7395000000000280388c2/01.webp",
+          "wishlisted": false
+        },
+        {
+          "width": 752,
+          "height": 1000,
+          "dominantColor": "#3A1907",
+          "imageId": "31f910ab05030a148a4872d5-02",
+          "src": "media/nails/nail_6ad7395000000000280388c2/02.webp",
+          "wishlisted": false
+        },
+        {
+          "width": 752,
+          "height": 1000,
+          "dominantColor": "#DF9D8F",
+          "imageId": "0527771f0055c5db6ec9f3a0-03",
+          "src": "media/nails/nail_6ad7395000000000280388c2/03.webp",
+          "wishlisted": false
+        },
+        {
+          "width": 752,
+          "height": 824,
+          "dominantColor": "#1B1718",
+          "imageId": "049cf01e875765b07ac4481a-04",
+          "src": "media/nails/nail_6ad7395000000000280388c2/04.webp",
+          "wishlisted": false
+        },
+        {
+          "width": 752,
+          "height": 1000,
+          "dominantColor": "#2B2722",
+          "imageId": "7166384b19244bf9494593e3-05",
+          "src": "media/nails/nail_6ad7395000000000280388c2/05.webp",
+          "wishlisted": false
+        }
+      ],
+      "palette": [
+        "#725140",
+        "#BE9E7C",
+        "#E3DCD5"
+      ],
+      "taxonomy": {
+        "styles": [
+          "极简纯色"
+        ],
+        "shapes": [],
+        "moods": []
+      },
+      "createdAt": "2026-12-05T13:51:10.409194+00:00",
+      "updatedAt": "2026-12-05T13:51:10.409194+00:00"
+    },
     {
       "xhsNoteId": "6a9835460000000011038b50",
       "sourceUrl": "https://www.xiaohongshu.com/explore/6a9835460000000011038b50?xsec_source=app_share&xsec_token=CBg_As5mphrRC5qlLoUPlNRADOYBk_aAEwxxkreoOwe7I%3D",
