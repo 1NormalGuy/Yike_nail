@@ -31,13 +31,15 @@ NOTE_ID = re.compile(r"[a-f\d]{24}", re.IGNORECASE)
 STATE_START = re.compile(r"window\.__INITIAL_STATE__\s*=\s*")
 JSON_TOKEN = re.compile(r'"(?:[^"\\]|\\.)*"|\bundefined\b|[{}]')
 LOGIN_BLOCKED = "小红书要求登录或验证。请扫码登录，或粘贴有效 Cookie 后重试。"
-DEFAULT_PROXY = "http://127.0.0.1:7897"
-FORWARD_FAILED = "通过本地转发访问小红书失败，请检查转发端口和线路。"
+CONNECTION_FAILED = "无法连接小红书，请检查网络连接。"
 
 
 def local_proxy():
+    endpoint = os.environ.get("YIKE_XHS_PROXY", "").strip()
+    if not endpoint:
+        return None
     try:
-        parts = urlsplit(os.environ.get("YIKE_XHS_PROXY", DEFAULT_PROXY).strip())
+        parts = urlsplit(endpoint)
         if (parts.scheme == "http" and parts.hostname in {"127.0.0.1", "::1"} and parts.port
                 and parts.username is None and parts.password is None
                 and parts.path in {"", "/"} and not parts.query and not parts.fragment):
@@ -103,7 +105,7 @@ def request(last_url, domains, limit, *, referer=None):
                             raise StudioError("返回文件超出大小限制。", code="size")
                     return str(response.url), response.status_code, bytes(content)
             except httpx.HTTPError as error:
-                raise StudioError(FORWARD_FAILED, code="network") from error
+                raise StudioError(CONNECTION_FAILED, code="network") from error
     raise StudioError("链接重定向次数过多。", code="redirect")
 
 
@@ -239,15 +241,18 @@ def normalize(note, url):
 
 def start_chromium(playwright, headless):
     endpoint = local_proxy()
-    options = {
-        "headless": headless,
-        "proxy": {"server": endpoint},
-        "args": [
-            "--disable-quic",
-            "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
-            f"--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE {urlsplit(endpoint).hostname}",
-        ],
-    }
+    options = {"headless": headless}
+    if endpoint:
+        options.update(
+            proxy={"server": endpoint},
+            args=[
+                "--disable-quic",
+                "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+                f"--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE {urlsplit(endpoint).hostname}",
+            ],
+        )
+    else:
+        options["args"] = ["--no-proxy-server"]
     if not Path(playwright.chromium.executable_path).exists() and Path("/Applications/Google Chrome.app").exists():
         options["channel"] = "chrome"
     return playwright.chromium.launch(**options)
@@ -280,7 +285,7 @@ class Auth:
                 return {"state": "required", "label": "需要登录"}
             if saved:
                 return {"state": "saved", "label": "已保存登录状态"}
-            return {"state": "public", "label": "转发采集可用" if self.verified_public else "可尝试采集公开笔记"}
+            return {"state": "public", "label": "公开笔记采集可用" if self.verified_public else "可尝试采集公开笔记"}
 
     def mark_needed(self, value):
         with self.lock:
@@ -356,7 +361,7 @@ class Auth:
         except StudioError as error:
             result = {"state": "error", "message": str(error)}
         except BrowserError:
-            result = {"state": "error", "message": "无法通过本地转发打开小红书登录窗口。请检查端口和浏览器安装。"}
+            result = {"state": "error", "message": "无法打开小红书登录窗口。请检查网络连接和浏览器安装。"}
         except OSError:
             result = {"state": "error", "message": "本机无法保存登录状态，请检查目录权限。"}
         with self.lock:
@@ -402,7 +407,7 @@ def browser_note(url, auth_state):
             identifier = note_id_from(page.url) or note_id_from(url)
             return read_browser_note(page, identifier), page.url
     except BrowserError as error:
-        raise StudioError(FORWARD_FAILED, code="network") from error
+        raise StudioError(CONNECTION_FAILED, code="network") from error
 
 
 def fetch_note(url, auth):

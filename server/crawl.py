@@ -135,7 +135,7 @@ def discover_notes(keyword, auth, cancel):
                 page.mouse.wheel(0, 740)
                 page.wait_for_timeout(900)
     except BrowserError as error:
-        raise StudioError(xhs.FORWARD_FAILED, code="network") from error
+        raise StudioError(xhs.CONNECTION_FAILED, code="network") from error
 
 
 class Crawl:

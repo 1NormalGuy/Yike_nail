@@ -3,8 +3,9 @@ from queue import SimpleQueue
 from socketserver import StreamRequestHandler, ThreadingTCPServer
 from threading import Thread
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+import httpx
 from playwright.sync_api import Error, sync_playwright
 
 from server import xhs
@@ -17,6 +18,29 @@ class ProxyHandler(StreamRequestHandler):
         while self.rfile.readline() not in {b"", b"\r\n"}:
             pass
         self.wfile.write(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+
+
+class XhsDirectConnectionTest(unittest.TestCase):
+    def test_unconfigured_clients_skip_system_proxy(self):
+        client_class = httpx.Client
+        transport = httpx.MockTransport(lambda _: httpx.Response(200, content=b"direct"))
+        playwright = Mock()
+        playwright.chromium.executable_path = __file__
+        with patch.dict(os.environ, {
+            "YIKE_XHS_PROXY": "",
+            "HTTPS_PROXY": "http://127.0.0.1:7897",
+        }), patch.object(xhs.httpx, "Client", side_effect=lambda **kwargs: client_class(
+            transport=transport, **kwargs,
+        )) as client:
+            _, status, body = xhs.request(xhs.XHS + "/login", xhs.PAGE_HOSTS, limit=1024)
+            xhs.start_chromium(playwright, headless=False)
+
+        self.assertEqual((status, body), (200, b"direct"))
+        self.assertIsNone(client.call_args.kwargs.get("proxy"))
+        self.assertFalse(client.call_args.kwargs["trust_env"])
+        options = playwright.chromium.launch.call_args.kwargs
+        self.assertNotIn("proxy", options)
+        self.assertIn("--no-proxy-server", options["args"])
 
 
 class XhsProxyTest(unittest.TestCase):
@@ -68,7 +92,7 @@ class XhsProxyTest(unittest.TestCase):
         self.assertIn("www.xiaohongshu.com:443", self.observed_connects())
 
     def test_other_proxy_urls_are_rejected(self):
-        for invalid in ("", "http://192.0.2.1:7897", "http://127.0.0.1", "socks5://127.0.0.1:7897"):
+        for invalid in ("http://192.0.2.1:7897", "http://127.0.0.1", "socks5://127.0.0.1:7897"):
             with patch.dict(os.environ, {"YIKE_XHS_PROXY": invalid}), self.assertRaises(StudioError):
                 xhs.local_proxy()
 
