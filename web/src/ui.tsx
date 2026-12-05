@@ -127,13 +127,16 @@ export function NoteTags({ nail, onTag }: {
 export function Thumbnails({ images, index, onChoose }: { images: NailImage[]; index: number; onChoose: (index: number) => void }) {
   const strip = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const current = strip.current;
-    const selected = current?.children[index];
-    if (!current || !selected) return;
-    const view = current.getBoundingClientRect();
-    const photo = selected.getBoundingClientRect();
-    if (photo.left < view.left) current.scrollLeft += photo.left - view.left - 4;
-    if (photo.right > view.right) current.scrollLeft += photo.right - view.right + 4;
+    const frame = window.requestAnimationFrame(() => {
+      const current = strip.current;
+      const selected = current?.children[index];
+      if (!current || !selected) return;
+      const view = current.getBoundingClientRect();
+      const photo = selected.getBoundingClientRect();
+      if (photo.left < view.left) current.scrollLeft += photo.left - view.left - 4;
+      if (photo.right > view.right) current.scrollLeft += photo.right - view.right + 4;
+    });
+    return () => window.cancelAnimationFrame(frame);
   }, [images, index]);
   if (images.length < 2) return null;
   return <div className="thumb-strip" ref={strip} aria-label="图片缩略图">
