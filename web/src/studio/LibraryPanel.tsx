@@ -1,0 +1,142 @@
+import { useState } from 'react';
+import { LayoutGrid, List, Pencil, Search, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { dimensions, emptyFilters, emptyTaxonomy, imageId, matchesNail, toggleValue, wishedByStudio, type Catalog, type Nail, type NailImage } from '../data';
+import { CloseButton, Dialog, EmptyArt, Palette, Photo, TagOptions, WishButton } from '../ui';
+import { api, message } from './api';
+
+type Category = 'all' | 'uncategorized' | 'wish' | 'videos';
+type Action = 'delete' | 'add' | 'remove';
+
+const categories: Record<Category, string> = {
+  all: '全部', uncategorized: '未分类', wish: '想做', videos: '视频封面',
+};
+
+export function LibraryPanel({ nails, catalog, onEdit, onChange }: {
+  nails: Nail[]; catalog: Catalog; onEdit: (nail: Nail) => void; onChange: () => void;
+}) {
+  const [view, setView] = useState<'grid' | 'list'>('grid');
+  const [category, setCategory] = useState<Category>('all');
+  const [filter, setFilter] = useState(emptyFilters);
+  const [expanded, setExpanded] = useState(false);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [batch, setBatch] = useState<{ action: Action; ids: string[] }>();
+  const [operationTags, setOperationTags] = useState(emptyTaxonomy);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const shown = nails.filter(nail => matchesNail(nail, filter)
+    && (category !== 'uncategorized' || dimensions.every(key => !nail.taxonomy[key].length))
+    && (category !== 'wish' || nail.images.some(image => wishedByStudio(nail, image)))
+    && (category !== 'videos' || nail.sourceType === 'video_cover'));
+  const allowed = new Set(shown.map(nail => nail.id));
+  const visibleSelected = selected.filter(key => allowed.has(key));
+  const hasFilter = dimensions.some(key => filter.taxonomy[key].length);
+
+  function openBatch(action: Action, ids: string[]) {
+    setError('');
+    setOperationTags(emptyTaxonomy());
+    setBatch({ action, ids });
+  }
+
+  async function wish(nail: Nail, image: NailImage) {
+    setError('');
+    try {
+      await api(`nails/${nail.id}/wish`, 'PATCH', { imageId: imageId(image), wished: !wishedByStudio(nail, image) });
+      onChange();
+    } catch (error) {
+      setError(message(error));
+    }
+  }
+
+  async function commitBatch() {
+    if (!batch) return;
+    setBusy(true);
+    setError('');
+    try {
+      await api('nails/batch', 'POST', { ...batch, taxonomy: operationTags });
+      setSelected(current => current.filter(id => !batch.ids.includes(id)));
+      setBatch(undefined);
+      onChange();
+    } catch (error) {
+      setError(message(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <section className="studio-panel library-panel" aria-label="灵感库">
+    <div className="library-filters">
+      <div className="pills" aria-label="条目类型">
+        {(Object.entries(categories) as [Category, string][]).map(([key, label]) => <button key={key} type="button"
+          className="pill" aria-pressed={category === key} onClick={() => setCategory(key)}>{label}</button>)}
+      </div>
+      <div className="library-controls">
+        <label className="search-box"><Search size={16} /><input aria-label="搜索灵感库" type="search" placeholder="搜索灵感库"
+          value={filter.q} onChange={event => setFilter({ ...filter, q: event.target.value })} /></label>
+        <button type="button" className="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          <SlidersHorizontal size={16} />分类筛选{hasFilter && ' · 已选'}</button>
+        <div className="segmented" aria-label="灵感库视图">
+          <button type="button" aria-label="网格" title="网格" aria-pressed={view === 'grid'} onClick={() => setView('grid')}><LayoutGrid size={16} /></button>
+          <button type="button" aria-label="列表" title="列表" aria-pressed={view === 'list'} onClick={() => setView('list')}><List size={17} /></button>
+        </div>
+      </div>
+    </div>
+    {expanded && <div className="library-refinements">
+      <TagOptions catalog={catalog} values={filter.taxonomy} onChange={taxonomy => setFilter({ ...filter, taxonomy })} />
+      {hasFilter && <button type="button" className="text-button" onClick={() => setFilter({ ...filter, taxonomy: emptyTaxonomy() })}>清空分类筛选</button>}
+    </div>}
+    <div className="library-toolbar">
+      {shown.length > 0 && <label className="checkbox"><input type="checkbox" checked={visibleSelected.length === shown.length}
+        onChange={() => setSelected(visibleSelected.length === shown.length ? [] : shown.map(nail => nail.id))} />全选当前结果</label>}
+      <span className="mono muted">{shown.length} 款{visibleSelected.length ? ` · 已选 ${visibleSelected.length}` : ''}</span>
+      {visibleSelected.length > 0 && <div className="batch-actions">
+        <button className="button" type="button" onClick={() => openBatch('add', visibleSelected)}>添加分类</button>
+        <button className="button" type="button" onClick={() => openBatch('remove', visibleSelected)}>移除分类</button>
+        <button className="button dangerous" type="button" onClick={() => openBatch('delete', visibleSelected)}><Trash2 size={15} />删除</button>
+      </div>}
+    </div>
+    {error && !batch && <p className="alert danger" role="alert">{error}</p>}
+    {shown.length > 0 ? <div className={`library-items ${view}`}>
+      {shown.map(nail => {
+        const image = (category === 'wish' ? nail.images.find(item => wishedByStudio(nail, item)) : undefined) ?? nail.images[0];
+        return <article className="library-card" key={nail.id}>
+        <div className="library-image">
+          <Photo key={`${image.src}-${nail.updatedAt}`} image={image} alt={nail.title} />
+          <label className="checkbox item-check"><input type="checkbox" aria-label={`选择 ${nail.title}`} checked={selected.includes(nail.id)}
+            onChange={() => setSelected(toggleValue(selected, nail.id))} /></label>
+        </div>
+        <div className="library-meta"><h3>{nail.title}</h3>
+          <p>{nail.sourceType === 'video_cover' ? '视频封面' : `${nail.images.length} 张图片`}
+            {nail.taxonomy.styles.length ? ` · ${nail.taxonomy.styles.join('、')}` : ''}</p>
+          <Palette colors={nail.palette} />
+        </div>
+        <div className="library-actions">
+          <button type="button" className="icon-button" title="编辑" aria-label={`编辑 ${nail.title}`} onClick={() => onEdit(nail)}><Pencil size={16} /></button>
+          <WishButton wished={wishedByStudio(nail, image)}
+            target={image === nail.images[0] ? '封面' : `第 ${nail.images.indexOf(image) + 1} 张图`} onClick={() => void wish(nail, image)} />
+          <button type="button" className="icon-button dangerous" title="删除" aria-label={`删除 ${nail.title}`}
+            onClick={() => openBatch('delete', [nail.id])}><Trash2 size={16} /></button>
+        </div>
+      </article>;
+      })}
+    </div> : <div className="empty compact"><EmptyArt /><h2>{nails.length ? '当前筛选下没有美甲' : '还没有收录美甲'}</h2>
+      {nails.length > 0 && <button className="button" type="button"
+        onClick={() => { setCategory('all'); setFilter(emptyFilters()); }}>清空筛选</button>}
+    </div>}
+    {batch && <Dialog title={batch.action === 'delete' ? '确认删除' : '批量分类'} className="batch-dialog studio-dialog"
+      onClose={() => { if (!busy) { setBatch(undefined); setError(''); } }}>
+      <CloseButton onClose={() => { if (!busy) { setBatch(undefined); setError(''); } }} />
+      <h2>{batch.action === 'delete' ? `删除这 ${batch.ids.length} 款美甲？`
+        : `为 ${batch.ids.length} 款美甲${batch.action === 'add' ? '添加' : '移除'}分类`}</h2>
+      {batch.action === 'delete' ? <p className="muted">条目和对应的本地图片会一并移除。</p>
+        : <TagOptions catalog={catalog} values={operationTags} onChange={setOperationTags} />}
+      {error && <p className="alert danger" role="alert">{error}</p>}
+      <div className="dialog-actions">
+        <button type="button" className="button" disabled={busy} onClick={() => { setBatch(undefined); setError(''); }}>取消</button>
+        <button type="button" className="button primary" onClick={() => void commitBatch()}
+          disabled={busy || (batch.action !== 'delete' && !dimensions.some(key => operationTags[key].length))}>
+          {busy ? '处理中…' : batch.action === 'delete' ? '确认删除' : '应用分类'}
+        </button>
+      </div>
+    </Dialog>}
+  </section>;
+}

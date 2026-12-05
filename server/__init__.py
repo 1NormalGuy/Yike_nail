@@ -1,0 +1,1 @@
+"""Local Yike Studio service."""
