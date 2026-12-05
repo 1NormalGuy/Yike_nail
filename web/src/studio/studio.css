@@ -18,7 +18,7 @@
 .studio-auth .button, .studio-auth .text-button { font-size: 13px; }
 .connection { display: inline-flex; gap: 7px; align-items: center; white-space: nowrap; border-radius: var(--radius-full); padding: 6px 10px; font-size: 12px; font-weight: 600; }
 .connection > span { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
-.connection.direct, .connection.saved { background: var(--state-success-bg); color: var(--state-success); }
+.connection.public, .connection.saved { background: var(--state-success-bg); color: var(--state-success); }
 .connection.required { background: var(--state-warning-bg); color: var(--state-warning); }
 .studio-panel { background: var(--bg-surface); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow); padding: 24px; min-width: 0; }
 .panel-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }

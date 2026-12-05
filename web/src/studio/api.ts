@@ -16,7 +16,7 @@ export interface CrawlStatus {
 }
 
 export interface AuthStatus {
-  state: 'direct' | 'saved' | 'required';
+  state: 'public' | 'saved' | 'required';
   label: string;
 }
 

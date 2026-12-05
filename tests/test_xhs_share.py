@@ -39,9 +39,13 @@ class ShareLinksTest(unittest.TestCase):
             return httpx.Response(200, text=f"<script>window.__INITIAL_STATE__ = {json.dumps(note_state)};</script>")
 
         client_class = httpx.Client
-        with patch.object(xhs.httpx, "Client", side_effect=lambda **kwargs: client_class(
-            transport=httpx.MockTransport(respond), **kwargs
-        )):
+
+        def mock_client(**kwargs):
+            self.assertEqual(kwargs.pop("proxy"), xhs.local_proxy())
+            self.assertFalse(kwargs["trust_env"])
+            return client_class(transport=httpx.MockTransport(respond), **kwargs)
+
+        with patch.object(xhs.httpx, "Client", side_effect=mock_client):
             note, images = xhs.fetch_note(SHORT, xhs.Auth())
         self.assertEqual(received, [SHORT, TARGET])
         self.assertEqual(note["title"], "示例美甲")

@@ -1,5 +1,6 @@
 import html
 import json
+import os
 import re
 from http.cookies import CookieError, SimpleCookie
 from pathlib import Path
@@ -30,6 +31,20 @@ NOTE_ID = re.compile(r"[a-f\d]{24}", re.IGNORECASE)
 STATE_START = re.compile(r"window\.__INITIAL_STATE__\s*=\s*")
 JSON_TOKEN = re.compile(r'"(?:[^"\\]|\\.)*"|\bundefined\b|[{}]')
 LOGIN_BLOCKED = "小红书要求登录或验证。请扫码登录，或粘贴有效 Cookie 后重试。"
+DEFAULT_PROXY = "http://127.0.0.1:7897"
+FORWARD_FAILED = "通过本地转发访问小红书失败，请检查转发端口和线路。"
+
+
+def local_proxy():
+    try:
+        parts = urlsplit(os.environ.get("YIKE_XHS_PROXY", DEFAULT_PROXY).strip())
+        if (parts.scheme == "http" and parts.hostname in {"127.0.0.1", "::1"} and parts.port
+                and parts.username is None and parts.password is None
+                and parts.path in {"", "/"} and not parts.query and not parts.fragment):
+            return f"http://{parts.netloc}"
+    except ValueError:
+        pass
+    raise StudioError("请将 YIKE_XHS_PROXY 配置为带端口的本机 HTTP 转发地址。", code="proxy")
 
 
 def allowed(url, domains):
@@ -71,7 +86,7 @@ def links(raw):
 def request(last_url, domains, limit, *, referer=None):
     if not allowed(last_url, domains):
         raise StudioError("链接地址不属于小红书。", code="link")
-    with httpx.Client(headers=HEADERS, trust_env=False, timeout=12) as client:
+    with httpx.Client(headers=HEADERS, proxy=local_proxy(), trust_env=False, timeout=12) as client:
         for _ in range(8):
             try:
                 with client.stream("GET", https_url(last_url), headers={"Referer": referer} if referer else None) as response:
@@ -88,7 +103,7 @@ def request(last_url, domains, limit, *, referer=None):
                             raise StudioError("返回文件超出大小限制。", code="size")
                     return str(response.url), response.status_code, bytes(content)
             except httpx.HTTPError as error:
-                raise StudioError("无法直连小红书，请检查网络后重试。", code="network") from error
+                raise StudioError(FORWARD_FAILED, code="network") from error
     raise StudioError("链接重定向次数过多。", code="redirect")
 
 
@@ -223,7 +238,16 @@ def normalize(note, url):
 
 
 def start_chromium(playwright, headless):
-    options = {"headless": headless, "args": ["--no-proxy-server"]}
+    endpoint = local_proxy()
+    options = {
+        "headless": headless,
+        "proxy": {"server": endpoint},
+        "args": [
+            "--disable-quic",
+            "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+            f"--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE {urlsplit(endpoint).hostname}",
+        ],
+    }
     if not Path(playwright.chromium.executable_path).exists() and Path("/Applications/Google Chrome.app").exists():
         options["channel"] = "chrome"
     return playwright.chromium.launch(**options)
@@ -235,7 +259,7 @@ class Auth:
         self.lock = RLock()
         self.status = {"state": "idle", "message": ""}
         self.needs_login = False
-        self.verified_direct = False
+        self.verified_public = False
 
     def state(self):
         with self.lock:
@@ -256,15 +280,15 @@ class Auth:
                 return {"state": "required", "label": "需要登录"}
             if saved:
                 return {"state": "saved", "label": "已保存登录状态"}
-            return {"state": "direct", "label": "可以直接抓取" if self.verified_direct else "可尝试直接抓取"}
+            return {"state": "public", "label": "转发采集可用" if self.verified_public else "可尝试采集公开笔记"}
 
     def mark_needed(self, value):
         with self.lock:
             self.needs_login = value
 
-    def mark_direct(self):
+    def mark_public(self):
         with self.lock:
-            self.verified_direct = True
+            self.verified_public = True
             self.needs_login = False
 
     def save(self, state):
@@ -329,8 +353,10 @@ class Auth:
                 if page.is_closed():
                     result = {"state": "closed", "message": "登录窗口已关闭，可再次扫码。"}
                 browser.close()
+        except StudioError as error:
+            result = {"state": "error", "message": str(error)}
         except BrowserError:
-            result = {"state": "error", "message": "无法打开小红书登录窗口。请检查网络及 Playwright 浏览器安装。"}
+            result = {"state": "error", "message": "无法通过本地转发打开小红书登录窗口。请检查端口和浏览器安装。"}
         except OSError:
             result = {"state": "error", "message": "本机无法保存登录状态，请检查目录权限。"}
         with self.lock:
@@ -375,8 +401,8 @@ def browser_note(url, auth_state):
                 return None, url
             identifier = note_id_from(page.url) or note_id_from(url)
             return read_browser_note(page, identifier), page.url
-    except BrowserError:
-        return None, url
+    except BrowserError as error:
+        raise StudioError(FORWARD_FAILED, code="network") from error
 
 
 def fetch_note(url, auth):
@@ -384,7 +410,7 @@ def fetch_note(url, auth):
     text = body.decode("utf-8", errors="replace")
     note = pick_note(parse_state(text), note_id_from(final))
     if note and any(isinstance(note.get(key), str) for key in ("desc", "description")):
-        auth.mark_direct()
+        auth.mark_public()
         return normalize(note, final)
     if status == 429:
         raise StudioError("小红书暂时限制访问频率，请稍后重试。", code="rate_limit")
