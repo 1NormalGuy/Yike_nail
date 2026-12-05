@@ -19,6 +19,13 @@ jobs:
       run:
         working-directory: web
     steps:
+      - name: Set Git object format
+        working-directory: .
+        shell: bash
+        run: |
+          if [ "${#GITHUB_SHA}" -eq 64 ]; then
+            printf 'GIT_DEFAULT_HASH=sha256\n' >> "$GITHUB_ENV"
+          fi
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
