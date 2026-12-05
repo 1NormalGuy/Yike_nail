@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import { LayoutGrid, List, Pencil, Search, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { Cloud, CloudCheck, CloudUpload, LayoutGrid, List, Pencil, Search, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { dimensions, emptyFilters, emptyTaxonomy, imageId, matchesNail, toggleValue, wishedByStudio, type Catalog, type Nail, type NailImage } from '../data';
 import { CloseButton, Dialog, EmptyArt, Palette, Photo, TagOptions, WishButton } from '../ui';
-import { api, message } from './api';
+import { api, message, type NoteSyncState } from './api';
 
 type Category = 'all' | 'uncategorized' | 'wish' | 'videos';
 type Action = 'delete' | 'add' | 'remove';
@@ -11,8 +11,15 @@ const categories: Record<Category, string> = {
   all: '全部', uncategorized: '未分类', wish: '想做', videos: '视频封面',
 };
 
-export function LibraryPanel({ nails, catalog, onEdit, onChange }: {
-  nails: Nail[]; catalog: Catalog; onEdit: (nail: Nail) => void; onChange: () => void;
+const syncBadges = {
+  synced: { label: '已同步', detail: '笔记和图片与 GitHub 仓库记录一致', icon: CloudCheck },
+  pending: { label: '待同步', detail: '当前笔记或图片尚待同步到 GitHub 仓库', icon: CloudUpload },
+  unknown: { label: '同步未确认', detail: '暂时无法核对 GitHub 仓库版本', icon: Cloud },
+};
+
+export function LibraryPanel({ nails, catalog, syncStates = {}, onEdit, onChange }: {
+  nails: Nail[]; catalog: Catalog; syncStates?: Record<string, NoteSyncState>;
+  onEdit: (nail: Nail) => void; onChange: () => void;
 }) {
   const [view, setView] = useState<'grid' | 'list'>('grid');
   const [category, setCategory] = useState<Category>('all');
@@ -98,6 +105,8 @@ export function LibraryPanel({ nails, catalog, onEdit, onChange }: {
     {shown.length > 0 ? <div className={`library-items ${view}`}>
       {shown.map(nail => {
         const image = (category === 'wish' ? nail.images.find(item => wishedByStudio(nail, item)) : undefined) ?? nail.images[0];
+        const syncState = syncStates[nail.id] ?? 'unknown';
+        const { label, detail, icon: SyncIcon } = syncBadges[syncState];
         return <article className="library-card" key={nail.id}>
         <div className="library-image">
           <Photo key={`${image.src}-${nail.updatedAt}`} image={image} alt={nail.title} />
@@ -105,8 +114,11 @@ export function LibraryPanel({ nails, catalog, onEdit, onChange }: {
             onChange={() => setSelected(toggleValue(selected, nail.id))} /></label>
         </div>
         <div className="library-meta"><h3>{nail.title}</h3>
-          <p>{nail.sourceType === 'video_cover' ? '视频封面' : `${nail.images.length} 张图片`}
-            {nail.taxonomy.styles.length ? ` · ${nail.taxonomy.styles.join('、')}` : ''}</p>
+          <div className="library-details">
+            <p>{nail.sourceType === 'video_cover' ? '视频封面' : `${nail.images.length} 张图片`}
+              {nail.taxonomy.styles.length ? ` · ${nail.taxonomy.styles.join('、')}` : ''}</p>
+            <span className={`sync-status ${syncState}`} title={detail}><SyncIcon size={13} aria-hidden />{label}</span>
+          </div>
           <Palette colors={nail.palette} />
         </div>
         <div className="library-actions">

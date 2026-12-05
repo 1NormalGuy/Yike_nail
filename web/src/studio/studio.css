@@ -122,6 +122,14 @@
 .item-check { display: grid; place-items: center; position: absolute; top: 6px; left: 6px; width: 44px; height: 44px; background: var(--bg-surface); border-radius: var(--radius-sm); }
 .library-meta { flex: 1; display: grid; gap: 4px; padding: 12px 12px 6px; min-width: 0; overflow-wrap: anywhere; }
 .library-meta p { color: var(--ink-muted); font-size: 12px; }
+.library-details { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.sync-status {
+  display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; white-space: nowrap;
+  border-radius: var(--radius-full); font-size: 12px; font-weight: 600;
+  background: var(--bg-almond); color: var(--ink-secondary);
+}
+.sync-status.synced { background: var(--state-success-bg); color: var(--state-success); }
+.sync-status.pending { background: var(--state-warning-bg); color: var(--state-warning); }
 .library-meta .palette-mini { margin-block: 4px; }
 .library-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; padding: 4px 8px 8px; }
 .library-actions .wish-button { border-color: transparent; }

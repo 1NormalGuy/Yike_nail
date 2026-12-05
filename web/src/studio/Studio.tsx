@@ -294,7 +294,7 @@ export default function Studio() {
         </div>
       </>}
 
-      {page === 'library' && data && <LibraryPanel nails={data.library.items} catalog={data.catalog}
+      {page === 'library' && data && <LibraryPanel nails={data.library.items} catalog={data.catalog} syncStates={data.syncStates}
         onEdit={setEdit} onChange={() => void refresh()} />}
       {page === 'publish' && <PublishPanel />}
       {edit && data && <Editor key={edit.id} nail={edit} catalog={data.catalog}

@@ -55,9 +55,12 @@ export interface PublishStatus {
   job: Job<PublishResult> | null;
 }
 
+export type NoteSyncState = 'synced' | 'pending';
+
 export interface StudioData {
   library: Library;
   catalog: Catalog;
+  syncStates: Record<string, NoteSyncState>;
 }
 
 export class ApiError extends Error {

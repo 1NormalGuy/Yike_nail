@@ -161,7 +161,10 @@ def extract_palette(payload: PaletteInput):
 
 @app.get("/api/nails")
 def get_nails():
-    return {"library": library.library(), "catalog": library.catalog()}
+    with library.lock:
+        data = library.library()
+        sync_states = publish.note_sync_states(data["items"])
+        return {"library": data, "catalog": library.catalog(), "syncStates": sync_states}
 
 
 @app.post("/api/nails/batch")

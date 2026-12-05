@@ -1,5 +1,8 @@
 import gzip
+import json
 from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import Event
 import unittest
 from unittest.mock import patch
@@ -15,6 +18,57 @@ class PageResponse(BytesIO):
 
 
 class PublishTest(unittest.TestCase):
+    def test_note_sync_status_uses_the_remote_version_and_its_images(self):
+        def nail(key):
+            return {"id": key, "title": key, "images": [{"src": f"media/nails/{key}/01.webp"}]}
+
+        with TemporaryDirectory() as directory, patch.object(publish, "ROOT", Path(directory)):
+            def git(*args):
+                result = publish.git(*args)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                return result.stdout.strip()
+
+            def save_data(items):
+                file = publish.ROOT / publish.DATA_PATH
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text(json.dumps({"items": items}))
+
+            def save_image(item, content):
+                file = publish.ROOT / "web/public" / item["images"][0]["src"]
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_bytes(content)
+
+            synced, edited, changed_image, missing_image, added = map(nail, (
+                "synced", "edited", "changed_image", "missing_image", "added",
+            ))
+            git("init", "-q", "-b", "main")
+            save_data([synced, edited, changed_image, missing_image])
+            for item in (synced, edited, changed_image):
+                save_image(item, b"original")
+            git("add", ".")
+            git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "baseline")
+            self.assertEqual(publish.note_sync_states([synced]), {})
+            git("update-ref", publish.REMOTE, "HEAD")
+            self.assertEqual(publish.note_sync_states([synced, missing_image]), {
+                "synced": "synced", "missing_image": "pending",
+            })
+
+            edited = {**edited, "title": "Edited locally"}
+            local = [synced, edited, changed_image, missing_image, added]
+            save_data(local)
+            save_image(changed_image, b"updated image")
+            save_image(missing_image, b"new image for old entry")
+            save_image(added, b"new note image")
+            git("add", ".")
+            git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "local updates")
+            self.assertEqual(publish.note_sync_states(local), {
+                "synced": "synced", "edited": "pending", "changed_image": "pending",
+                "missing_image": "pending", "added": "pending",
+            })
+
+            git("update-ref", publish.REMOTE, "HEAD")
+            self.assertEqual(publish.note_sync_states(local), {item["id"]: "synced" for item in local})
+
     def test_confirmation_waits_for_the_pushed_dataset(self):
         expected = b'{"items":[{"id":"new"}]}'
         previous = PageResponse(b'{"items":[]}')

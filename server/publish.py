@@ -14,7 +14,8 @@ from . import library
 from .config import ROOT, StudioError
 
 DATA_PATH = "web/public/data/nails.json"
-TARGETS = [DATA_PATH, "web/public/data/taxonomy.json", "web/public/media/nails"]
+MEDIA_PATH = "web/public/media/nails"
+TARGETS = [DATA_PATH, "web/public/data/taxonomy.json", MEDIA_PATH]
 GITHUB = re.compile(r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)"
                     r"([A-Za-z0-9-]+)/([A-Za-z0-9._-]+?)(?:\.git)?/?$")
 REMOTE = "refs/remotes/origin/main"
@@ -54,14 +55,44 @@ def repo_info():
     return base + ("/" if name.casefold() == f"{owner}.github.io".casefold() else f"/{name}/"), ""
 
 
-def previous_data():
-    previous = git("show", f"{REMOTE}:{DATA_PATH}")
+def previous_data(revision=REMOTE):
+    previous = git("show", f"{revision}:{DATA_PATH}")
     if previous.returncode:
-        return []
+        return None
     try:
-        return json.loads(previous.stdout)["items"]
-    except (KeyError, ValueError):
-        return []
+        items = json.loads(previous.stdout)["items"]
+    except (KeyError, TypeError, ValueError):
+        return None
+    if isinstance(items, list) and all(isinstance(item, dict) and isinstance(item.get("id"), str) for item in items):
+        return items
+    return None
+
+
+def note_sync_states(items):
+    if not items:
+        return {}
+    try:
+        remote = git("rev-parse", "--verify", REMOTE)
+        if remote.returncode:
+            return {}
+        revision = remote.stdout.strip()
+        previous = previous_data(revision)
+        if previous is None:
+            return {}
+        images = git("ls-tree", "-r", "--name-only", "-z", revision, "--", MEDIA_PATH)
+        changed = git("diff", "--name-only", "--no-renames", "-z", revision, "--", MEDIA_PATH)
+    except StudioError:
+        return {}
+    if images.returncode or changed.returncode:
+        return {}
+    unchanged_images = set(images.stdout.split("\0")).difference(changed.stdout.split("\0"))
+    before = {item["id"]: item for item in previous}
+    states = {}
+    for item in items:
+        same_note = before.get(item["id"]) == item
+        same_images = all(f"web/public/{image['src']}" in unchanged_images for image in item["images"])
+        states[item["id"]] = "synced" if same_note and same_images else "pending"
+    return states
 
 
 def active_targets():
@@ -75,8 +106,8 @@ def status():
     with library.lock:
         live = library.library()["items"]
         url, issue = repo_info()
-        previous = previous_data() if url else []
-        before = {item["id"]: item for item in previous}
+        previous = previous_data() if url else None
+        before = {item["id"]: item for item in (previous or [])}
         current = {item["id"]: item for item in live}
         changes = [
             {"kind": "added" if key not in before else "modified", "id": key, "title": item["title"]}
