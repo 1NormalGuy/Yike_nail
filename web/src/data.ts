@@ -132,10 +132,10 @@ export function wordCount(count: number) {
   return new Intl.NumberFormat('zh-CN').format(count);
 }
 
-export function updateUrl(change: (params: URLSearchParams) => void, replace = false) {
+export function updateUrl(change: (params: URLSearchParams) => void, replace = false, state: unknown = replace ? history.state : null) {
   const url = new URL(location.href);
   change(url.searchParams);
   if (url.href === location.href) return;
-  if (replace) history.replaceState(null, '', url);
-  else history.pushState(null, '', url);
+  if (replace) history.replaceState(state, '', url);
+  else history.pushState(state, '', url);
 }

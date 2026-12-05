@@ -244,6 +244,10 @@ button.pill:hover { border-color: var(--border-mist); color: var(--ink-primary);
 .dialog { color: var(--ink-primary); background: transparent; border: 0; padding: 0; margin: auto; overflow: visible; }
 .dialog::backdrop { background: rgb(44 33 29 / 48%); backdrop-filter: blur(4px); }
 .dialog-inner { position: relative; border-radius: var(--radius-lg); background: var(--bg-surface); box-shadow: var(--shadow-raised); }
+.dialog-back-edge { display: none; }
+@media (max-width: 767px) and (pointer: coarse) {
+  .dialog-back-edge { display: block; position: fixed; z-index: 6; inset: 0 auto 0 0; width: 18px; touch-action: pan-y; }
+}
 .close-button { position: absolute; z-index: 4; top: 12px; right: 12px; background: var(--bg-surface); border: 1px solid var(--line); }
 .detail-dialog {
   --detail-photo-height: 62svh;

@@ -15,6 +15,22 @@ const FIRST_CARD_KEY = 'yike-gallery-first-card';
 const FIRST_NOTE_KEY = 'yike-feed-first-note';
 const PAGE_SIZE = 30;
 
+type GalleryView = 'gallery' | 'detail' | 'feed';
+
+interface GalleryEntry {
+  parent?: 'gallery' | 'detail';
+  gallerySteps?: number;
+  list?: { scroll: number; limit: number; expanded: boolean };
+}
+
+function galleryEntry(): GalleryEntry {
+  return history.state?.yikeGallery ?? {};
+}
+
+function galleryState(entry: GalleryEntry) {
+  return { ...history.state, yikeGallery: entry };
+}
+
 function newGalleryOrder() {
   const order = { seed: Math.floor(Math.random() * 0x1_0000_0000), previousCard: '', previousNote: '' };
   try {
@@ -99,37 +115,70 @@ function Skeleton() {
 
 function readLocation() {
   const params = new URLSearchParams(location.search);
-  return { filters: filtersFromUrl(params),
-    playing: params.get('mode') === 'feed', startId: params.get('nail') || '', startImage: params.get('photo') || '' };
+  const startId = params.get('nail') ?? '';
+  const mode = params.get('mode');
+  const view: GalleryView = mode === 'feed' ? 'feed' : mode === 'detail' && startId ? 'detail' : 'gallery';
+  return { filters: filtersFromUrl(params), view, startId, startImage: params.get('photo') ?? '' };
 }
 
 export function Gallery() {
   const [locationState, setLocationState] = useState(readLocation);
-  const { filters, playing, startId, startImage } = locationState;
+  const { filters, view, startId, startImage } = locationState;
+  const playing = view === 'feed';
   const [galleryOrder] = useState(newGalleryOrder);
   const [data, setData] = useState<{ library: Library; catalog: Catalog }>();
   const [error, setError] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [expanded, setExpanded] = useState(false);
-  const [detail, setDetail] = useState<{ nail: Nail; image: NailImage }>();
   const [wishes, setWishes] = useState(() => getStored<string[]>(WISH_KEY, []));
   const [notice, setNotice] = useState('');
   const [limit, setLimit] = useState(PAGE_SIZE);
   const sentinel = useRef<HTMLDivElement>(null);
   const filterToggle = useRef<HTMLButtonElement>(null);
+  const returning = useRef(false);
+  const restoreScroll = useRef<number | undefined>(undefined);
+  const focusFilters = useRef(false);
+
+  function syncLocation() {
+    returning.current = false;
+    const next = readLocation();
+    setLocationState(next);
+    if (next.view !== 'gallery') return;
+    const list = galleryEntry().list;
+    setLimit(list?.limit ?? PAGE_SIZE);
+    setExpanded(focusFilters.current || Boolean(list?.expanded));
+    restoreScroll.current = list?.scroll;
+  }
 
   useEffect(() => {
-    const sync = () => { setLocationState(readLocation()); setLimit(PAGE_SIZE); };
     const syncStorage = (event: StorageEvent) => {
       if (event.key === WISH_KEY) setWishes(getStored<string[]>(WISH_KEY, []));
     };
-    window.addEventListener('popstate', sync);
+    const restoration = history.scrollRestoration;
+    history.scrollRestoration = 'manual';
+    window.addEventListener('popstate', syncLocation);
     window.addEventListener('storage', syncStorage);
     return () => {
-      window.removeEventListener('popstate', sync);
+      history.scrollRestoration = restoration;
+      window.removeEventListener('popstate', syncLocation);
       window.removeEventListener('storage', syncStorage);
     };
   }, []);
+
+  useLayoutEffect(() => {
+    if (locationState.view !== 'gallery' || !data || (restoreScroll.current === undefined && !focusFilters.current)) return;
+    const frame = window.requestAnimationFrame(() => {
+      if (restoreScroll.current !== undefined) {
+        window.scrollTo({ top: restoreScroll.current, behavior: 'instant' });
+        restoreScroll.current = undefined;
+      }
+      if (focusFilters.current) {
+        focusFilters.current = false;
+        filterToggle.current?.focus();
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [locationState, data, limit]);
 
   useEffect(() => {
     const request = new AbortController();
@@ -165,6 +214,8 @@ export function Gallery() {
   }, [attempt]);
 
   const items = data?.library.items;
+  const detailNail = view === 'detail' ? items?.find(nail => nail.id === startId) : undefined;
+  const detailImage = detailNail?.images.find(image => imageId(image) === startImage) ?? detailNail?.images[0];
   const savedWishes = useMemo(() => new Set(wishes), [wishes]);
   const wished = (nail: Nail, image: NailImage) => wishedByStudio(nail, image) || savedWishes.has(wishKey(nail, image));
   const results = useMemo(() => (items ?? []).filter(nail => matchesNail(nail, filters))
@@ -213,25 +264,62 @@ export function Gallery() {
     return () => window.clearTimeout(timeout);
   }, [notice]);
 
-  function apply(next: Filters, replace = false) {
-    updateUrl(params => writeFilters(params, next), replace);
+  function apply(next: Filters) {
+    updateUrl(params => writeFilters(params, next), true);
     setLocationState(readLocation());
     setLimit(PAGE_SIZE);
   }
 
-  function setMode(feed: boolean, id = '', photo = '', includeUnwished = false) {
-    setDetail(undefined);
+  function openView(next: 'detail' | 'feed', id = '', photo = '', includeUnwished = false) {
+    if (returning.current || view === 'feed' || view === next) return;
+    if (view === 'gallery') {
+      history.replaceState(galleryState({ list: { scroll: window.scrollY, limit, expanded } }), '');
+    }
+    const previousSteps = galleryEntry().gallerySteps;
+    const gallerySteps = view === 'gallery' ? 1 : previousSteps ? previousSteps + 1 : undefined;
     updateUrl(params => {
-      if (feed) params.set('mode', 'feed');
-      else params.delete('mode');
+      params.set('mode', next);
       if (id) params.set('nail', id);
       else params.delete('nail');
       if (photo) params.set('photo', photo);
       else params.delete('photo');
       if (includeUnwished) params.delete('wish');
-    });
+    }, false, galleryState({ parent: view, gallerySteps }));
     setLocationState(readLocation());
   }
+
+  function rememberDetailPhoto(image: NailImage) {
+    if (readLocation().view === 'detail') updateUrl(params => params.set('photo', imageId(image)), true);
+  }
+
+  function returnToGallery(showFilters = false) {
+    if (returning.current) return;
+    focusFilters.current = showFilters;
+    const steps = galleryEntry().gallerySteps;
+    if (steps) {
+      returning.current = true;
+      history.go(-steps);
+      return;
+    }
+    updateUrl(params => {
+      params.delete('mode');
+      params.delete('nail');
+      params.delete('photo');
+    }, true, galleryState({}));
+    syncLocation();
+  }
+
+  function returnToParent() {
+    if (returning.current) return;
+    if (galleryEntry().parent) {
+      returning.current = true;
+      history.back();
+    } else returnToGallery();
+  }
+
+  useEffect(() => {
+    if (view === 'detail' && data && !detailImage) returnToGallery();
+  }, [view, data, detailImage]);
 
   function changeTag(key: Dimension, tag: string) {
     const values = filters.taxonomy[key];
@@ -266,7 +354,7 @@ export function Gallery() {
         <div className="header-actions">
           <label className="search-box"><Search size={17} /><input value={filters.q} type="search"
             placeholder="搜索美甲" aria-label="搜索款式、笔记或标签"
-            onChange={event => apply({ ...filters, q: event.target.value }, true)} /></label>
+            onChange={event => apply({ ...filters, q: event.target.value })} /></label>
           <button type="button" className="button wish-filter" aria-label="想做" aria-pressed={filters.wish}
             onClick={() => apply({ ...filters, wish: !filters.wish })}>
             <Heart size={17} fill={filters.wish ? 'currentColor' : 'none'} /> <span>想做</span>
@@ -312,7 +400,7 @@ export function Gallery() {
           <div className="masonry" aria-label="美甲款式">
             {cards.slice(0, limit).map(({ nail, image, key }, index) => <NailCard key={key}
               nail={nail} image={image} wished={wished(nail, image)} showSource={filters.wish}
-              onWish={() => toggleWish(nail, image)} onOpen={() => setDetail({ nail, image })} eager={index < 5} />)}
+              onWish={() => toggleWish(nail, image)} onOpen={() => openView('detail', nail.id, imageId(image))} eager={index < 5} />)}
           </div>
           {limit < cards.length && <div ref={sentinel} className="load-more">
             <button type="button" className="button" onClick={() => setLimit(limit + PAGE_SIZE)}>加载更多</button>
@@ -330,16 +418,16 @@ export function Gallery() {
       </div> : <Skeleton />)}
     </main>
 
-    <ModeDock playing={false} onChange={setMode} />
-    {detail && <Detail key={wishKey(detail.nail, detail.image)} nail={detail.nail} startImage={detail.image}
-      isWished={image => wished(detail.nail, image)}
-      onClose={() => setDetail(undefined)} onWish={image => toggleWish(detail.nail, image)}
-      onPlay={image => setMode(true, detail.nail.id, imageId(image), filters.wish && !wished(detail.nail, image))} />}
-    {playing && data && <Feed key={`${startId}:${startImage}`} entries={feedEntries} startId={startId} startImage={startImage} wishes={savedWishes}
-      notice={notice} onWish={toggleWish} onClose={() => setMode(false)} onFilter={() => {
-        setMode(false); setExpanded(true);
-        window.requestAnimationFrame(() => filterToggle.current?.focus());
+    <ModeDock playing={false} onChange={() => openView('feed')} />
+    {detailNail && detailImage && <Detail key={detailNail.id} nail={detailNail} startImage={detailImage}
+      isWished={image => wished(detailNail, image)} onImageChange={rememberDetailPhoto}
+      onClose={returnToParent} onWish={image => toggleWish(detailNail, image)}
+      onPlay={image => {
+        rememberDetailPhoto(image);
+        openView('feed', detailNail.id, imageId(image), filters.wish && !wished(detailNail, image));
       }} />}
+    {playing && data && <Feed key={`${startId}:${startImage}`} entries={feedEntries} startId={startId} startImage={startImage} wishes={savedWishes}
+      notice={notice} onWish={toggleWish} onClose={returnToParent} onGallery={() => returnToGallery()} onFilter={() => returnToGallery(true)} />}
     {!playing && <div className="toast-region gallery-toast" role="status">{notice && <div className="toast">{notice}</div>}</div>}
   </>;
 }

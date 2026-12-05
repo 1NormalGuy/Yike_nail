@@ -10,9 +10,10 @@ interface ImagePointer {
   startY: number;
 }
 
-export function Detail({ nail, startImage, isWished, onClose, onWish, onPlay }: {
+export function Detail({ nail, startImage, isWished, onClose, onWish, onPlay, onImageChange }: {
   nail: Nail; startImage: NailImage; isWished: (image: NailImage) => boolean;
   onClose: () => void; onWish: (image: NailImage) => void; onPlay: (image: NailImage) => void;
+  onImageChange: (image: NailImage) => void;
 }) {
   const [index, setIndex] = useState(() => Math.max(0, nail.images.indexOf(startImage)));
   const [zoom, setZoom] = useState(1);
@@ -112,7 +113,7 @@ export function Detail({ nail, startImage, isWished, onClose, onWish, onPlay }: 
 
   const image = nail.images[index];
   const ZoomIcon = zoom > 1 ? Minimize2 : Maximize2;
-  return <Dialog title={nail.title} onClose={() => zoom > 1 ? resetZoom() : onClose()} className="detail-dialog">
+  return <Dialog title={nail.title} onClose={() => zoom > 1 ? resetZoom() : onClose()} onEdgeBack={onClose} className="detail-dialog">
     <div className="detail-dismiss"><CloseButton onClose={onClose} /></div>
     <article>
       <div className="detail-media">
@@ -127,6 +128,7 @@ export function Detail({ nail, startImage, isWished, onClose, onWish, onPlay }: 
                 currentIndex.current = next;
                 setIndex(next);
                 resetZoom();
+                onImageChange(nail.images[next]);
               }
             }}>
             {nail.images.map((photo, step) => {

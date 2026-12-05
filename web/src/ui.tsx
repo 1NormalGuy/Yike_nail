@@ -143,8 +143,36 @@ export function Arrow({ direction, onClick, disabled = false }: {
     aria-label={label} title={label} onClick={onClick} disabled={disabled}><Icon size={20} /></button>;
 }
 
-export function Dialog({ title, onClose, className = '', children }: {
-  title: string; onClose: () => void; className?: string; children: ReactNode;
+function EdgeBack({ onBack }: { onBack: () => void }) {
+  const swipe = useRef<{ pointer: number; x: number; y: number; horizontal?: boolean }>(undefined);
+
+  return <div className="dialog-back-edge" aria-hidden="true"
+    onPointerDown={event => {
+      if (event.pointerType !== 'touch' || !event.isPrimary) return;
+      swipe.current = { pointer: event.pointerId, x: event.clientX, y: event.clientY };
+      event.currentTarget.setPointerCapture(event.pointerId);
+    }}
+    onPointerMove={event => {
+      const start = swipe.current;
+      if (!start || start.pointer !== event.pointerId || start.horizontal !== undefined) return;
+      const dx = event.clientX - start.x;
+      const dy = Math.abs(event.clientY - start.y);
+      if (dx >= 20 && dx >= dy * 1.4) start.horizontal = true;
+      else if (dy >= 20 && dy >= Math.abs(dx) * 1.4) start.horizontal = false;
+    }}
+    onPointerUp={event => {
+      const start = swipe.current;
+      if (!start || start.pointer !== event.pointerId) return;
+      swipe.current = undefined;
+      const dx = event.clientX - start.x;
+      if (start.horizontal && dx >= 64 && dx >= Math.abs(event.clientY - start.y) * 1.4) onBack();
+    }}
+    onPointerCancel={() => { swipe.current = undefined; }}
+    onLostPointerCapture={() => { swipe.current = undefined; }} />;
+}
+
+export function Dialog({ title, onClose, onEdgeBack, className = '', children }: {
+  title: string; onClose: () => void; onEdgeBack?: () => void; className?: string; children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -160,7 +188,7 @@ export function Dialog({ title, onClose, className = '', children }: {
   return <dialog ref={ref} aria-label={title} className={`dialog ${className}`}
     onClick={event => { if (event.target === event.currentTarget) onClose(); }}
     onCancel={event => { event.preventDefault(); onClose(); }}>
-    <div className="dialog-inner">{children}</div>
+    <div className="dialog-inner">{children}{onEdgeBack && <EdgeBack onBack={onEdgeBack} />}</div>
   </dialog>;
 }
 

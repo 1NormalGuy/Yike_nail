@@ -50,9 +50,9 @@ interface Gesture {
   canceled?: boolean;
 }
 
-export function Feed({ entries, startId, startImage, wishes, notice, onWish, onClose, onFilter }: {
+export function Feed({ entries, startId, startImage, wishes, notice, onWish, onClose, onGallery, onFilter }: {
   entries: NailSelection[]; startId: string; startImage: string; wishes: Set<string>; notice: string;
-  onWish: (nail: Nail, image: NailImage) => void; onClose: () => void; onFilter: () => void;
+  onWish: (nail: Nail, image: NailImage) => void; onClose: () => void; onGallery: () => void; onFilter: () => void;
 }) {
   const [position, setPosition] = useState({ id: startId, index: 0, end: false });
   const [slides, setSlides] = useState<Record<string, string>>(() => startId && startImage ? { [startId]: startImage } : {});
@@ -265,7 +265,7 @@ export function Feed({ entries, startId, startImage, wishes, notice, onWish, onC
     } else if (event.key.toLowerCase() === 'l' && !event.repeat) like();
   }
 
-  return <Dialog title="随心选" className="feed-dialog" onClose={onClose}>
+  return <Dialog title="随心选" className="feed-dialog" onClose={onClose} onEdgeBack={onClose}>
     <div className="feed-page">
       {current && image && <>
         <span className="stage-counter mono" aria-hidden="true">{notePicture}/{current.nail.images.length}</span>
@@ -294,7 +294,7 @@ export function Feed({ entries, startId, startImage, wishes, notice, onWish, onC
           <button className="button" type="button" onClick={onFilter}>调整筛选</button>
         </div>
       </div>
-      <ModeDock playing onChange={onClose} />
+      <ModeDock playing onChange={onGallery} />
       <div className="toast-region" role="status">{notice && <div className="toast">{notice}</div>}</div>
     </div>
   </Dialog>;
