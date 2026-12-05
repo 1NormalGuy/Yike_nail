@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type PointerEvent, type WheelEvent } from 'react';
+import { useEffect, useRef, useState, type PointerEvent, type WheelEvent } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Heart, Pause, Play } from 'lucide-react';
 import { imageId, photoAsset, wishedByStudio, wishKey, type Nail, type NailImage, type NailSelection } from './data';
 import { Dialog, EmptyArt, ModeDock, NoteTags, Palette, Photo, SourceLink, Thumbnails, WishButton } from './ui';
@@ -32,6 +32,7 @@ export function Feed({ entries, startId, startImage, wishes, notice, onWish, onC
   const exactPicture = images?.findIndex(item => imageId(item) === slide.image) ?? -1;
   const picture = nail?.id !== slide.id ? 0 : exactPicture >= 0 ? exactPicture : Math.max(0, Math.min(slide.index, count - 1));
   const image = images?.[picture];
+  const notePicture = nail && image ? nail.images.indexOf(image) + 1 : 0;
   const currentImage = nail && image ? wishKey(nail, image) : '';
   const finished = Boolean(currentImage && completedImage === currentImage);
   const locked = Boolean(nail && image && wishedByStudio(nail, image));
@@ -158,12 +159,10 @@ export function Feed({ entries, startId, startImage, wishes, notice, onWish, onC
       <header className="feed-header">
         <span className="feed-brand">Yike Nail</span>
       </header>
-      <div className="sr-only" role="status">{nail ? `第 ${index + 1} 款，共 ${entries.length} 款` : '当前没有可浏览的美甲'}</div>
+      <div className="sr-only" role="status">{nail && image ? `第 ${notePicture} 张图，共 ${nail.images.length} 张` : '当前没有可浏览的美甲'}</div>
       {nail && images && image ? <div className="feed-layout">
         <div className="feed-stage" onWheel={scrollStage}>
-          <div className={`stage-picture ${paused || holding ? 'animation-paused' : ''}`} ref={stage} tabIndex={0}
-            data-wide={image.width / image.height >= 0.8}
-            style={{ '--stage-photo': `url("${photoAsset(image)}")` } as CSSProperties}
+          <div className="stage-picture" ref={stage} tabIndex={0}
             aria-label="美甲画面，方向键切换图片或款式"
             onPointerDown={event => {
               if (start.current || event.button !== 0) return;
@@ -181,7 +180,7 @@ export function Feed({ entries, startId, startImage, wishes, notice, onWish, onC
               {step === picture && <span ref={progress} className="progress-fill" />}
             </span>)}
           </div>}
-          <div className="stage-counter mono" aria-hidden="true">{index + 1} / {entries.length}</div>
+          <div className="stage-counter mono" aria-hidden="true">{notePicture} / {nail.images.length}</div>
           <div className="stage-heart-effect" aria-hidden="true">{heart > 0 && <Heart key={heart} fill="currentColor" size={82} />}</div>
           <div className="stage-rail">
             <WishButton wished={wished} locked={locked} onClick={() => onWish(nail, image)} />

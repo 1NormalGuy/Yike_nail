@@ -304,16 +304,8 @@ button.pill:hover { border-color: var(--border-mist); color: var(--ink-primary);
 .stage-picture { position: absolute; inset: 0; touch-action: none; cursor: pointer; user-select: none; -webkit-touch-callout: none; }
 .stage-picture:focus-visible { outline-offset: -3px; }
 .stage-picture .photo { position: absolute; inset: 0; width: 100%; height: 100%; aspect-ratio: auto; }
-.stage-picture[data-wide="true"]:has(.photo.loaded)::before {
-  content: ""; position: absolute; inset: -24px;
-  background: linear-gradient(rgb(27 21 19 / 26%), rgb(27 21 19 / 42%)), var(--stage-photo) center / cover;
-  filter: blur(24px);
-}
-.stage-picture[data-wide="true"] .photo.loaded { background: transparent; }
-.stage-picture[data-wide="true"] img { object-fit: contain; }
-.stage-picture img { animation: breathe 6s ease-in-out infinite alternate; -webkit-user-drag: none; }
-.stage-picture.animation-paused img { animation-play-state: paused; }
-@keyframes breathe { from { transform: scale(1); } to { transform: scale(1.035); } }
+.stage-picture .photo.loaded { background: transparent; }
+.stage-picture img { object-fit: scale-down; -webkit-user-drag: none; }
 .story-progress { position: absolute; inset: 16px 16px auto; display: flex; gap: 4px; pointer-events: none; }
 .story-progress > span { flex: 1; min-width: 0; height: 3px; background: rgb(38 29 25 / 56%); border-radius: var(--radius-full); overflow: hidden; }
 .story-progress > .seen { background: var(--stage-ink); }
