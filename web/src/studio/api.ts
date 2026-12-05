@@ -2,6 +2,8 @@ import type { Catalog, Library } from '../data';
 
 export interface CrawlStatus {
   state: 'idle' | 'discovering' | 'collecting' | 'waiting' | 'resting' | 'stopping' | 'done' | 'stopped' | 'error';
+  enabled: boolean;
+  baseKeyword: string;
   keyword: string;
   stage: string;
   attempted: number;

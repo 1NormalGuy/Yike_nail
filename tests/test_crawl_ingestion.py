@@ -18,6 +18,52 @@ def notes(count):
 
 
 class CrawlTest(unittest.TestCase):
+    def test_default_keyword_rotates_after_each_ten_notes(self):
+        worker = crawl.Crawl(xhs.Auth())
+        queries = []
+
+        def discover(keyword, _auth, cancel):
+            queries.append(keyword)
+            if len(queries) == 6:
+                cancel.set()
+            for note_id, read_result in notes(11):
+                yield f"{keyword}-{note_id}", read_result
+
+        with patch.object(library, "known_note_ids", return_value=set()), \
+             patch.object(crawl, "discover_notes", side_effect=discover), \
+             patch.object(media, "ingest_note"), patch.object(worker, "_pause") as pause:
+            worker._run(crawl.DEFAULT_KEYWORD, continuous=True)
+
+        self.assertEqual(queries, [
+            "美甲 本甲", "美甲 本甲 简约", "美甲 本甲 轻透", "美甲 本甲 秋冬", "美甲 本甲 猫眼", "美甲 本甲",
+        ])
+        self.assertEqual(worker.read()["added"], 50)
+        self.assertEqual(sum(call.args == (60, True) for call in pause.call_args_list), 5)
+
+    def test_rotation_waits_after_all_keywords_return_no_new_notes(self):
+        worker = crawl.Crawl(xhs.Auth())
+        with patch.object(library, "known_note_ids", return_value=set()), \
+             patch.object(crawl, "discover_notes", side_effect=lambda *_: notes(0)) as discover, \
+             patch.object(worker.cancel, "wait", side_effect=lambda _: worker.cancel.set()) as wait:
+            worker._run(crawl.DEFAULT_KEYWORD, continuous=True)
+
+        self.assertEqual(discover.call_count, 5)
+        wait.assert_called_once_with(300)
+
+    def test_explicit_stop_preserves_base_keyword_and_prevents_restart(self):
+        worker = crawl.Crawl(xhs.Auth())
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.object(crawl, "SETTINGS_FILE", Path(directory) / "crawl.json"), \
+             patch.object(crawl, "Thread") as thread:
+            worker.start(crawl.DEFAULT_KEYWORD, continuous=True, remember=True)
+            worker._update(keyword="美甲 本甲 简约")
+            worker.stop(remember=True)
+            restarted = crawl.Crawl(xhs.Auth())
+            restarted.restore("另一个关键词", enabled=True)
+            thread.assert_called_once()
+            self.assertEqual(restarted.read()["keyword"], crawl.DEFAULT_KEYWORD)
+            self.assertFalse(restarted.read()["enabled"])
+
     def test_notes_are_sequential_with_a_minute_break_after_ten_attempts(self):
         worker = crawl.Crawl(xhs.Auth())
         with patch.object(library, "known_note_ids", return_value={"0"}), \

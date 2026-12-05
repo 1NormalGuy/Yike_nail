@@ -1,4 +1,5 @@
 import re
+from collections import deque
 from functools import partial
 from random import uniform
 from threading import Event, RLock, Thread
@@ -8,11 +9,15 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 from playwright.sync_api import Error as BrowserError, TimeoutError as BrowserTimeout, sync_playwright
 
 from . import library, media, xhs
-from .config import StudioError
+from .config import LOCAL, StudioError, read_json, write_json
 
 NOTE_ANCHORS = 'a[href*="/explore/"], a[href*="/discovery/item/"], a[href*="/search_result/"]'
 SEARCH_NOTE = re.compile(r"/(?:explore|discovery/item|search_result)/([a-f\d]{24})/?", re.IGNORECASE)
 STOP_CODES = {"login", "rate_limit", "network", "verification"}
+DEFAULT_KEYWORD = "美甲 本甲"
+KEYWORD_SUFFIXES = ("简约", "轻透", "秋冬", "猫眼")
+NOTES_PER_BREAK = 10
+SETTINGS_FILE = LOCAL / "crawl-settings.json"
 
 
 def search_note_links(urls):
@@ -142,9 +147,10 @@ class Crawl:
         self.status = self._initial()
 
     @staticmethod
-    def _initial(keyword=""):
+    def _initial(keyword=DEFAULT_KEYWORD):
         return {
-            "state": "idle", "keyword": keyword, "stage": "", "attempted": 0, "added": 0,
+            "state": "idle", "enabled": False, "baseKeyword": keyword, "keyword": keyword,
+            "stage": "", "attempted": 0, "added": 0,
             "skipped": 0, "failed": 0, "pauseUntil": None, "message": "", "lastError": "",
         }
 
@@ -152,25 +158,40 @@ class Crawl:
         with self.lock:
             return self.status.copy()
 
-    def start(self, keyword, *, continuous=False):
-        keyword = keyword.strip()
+    def restore(self, keyword, *, enabled):
+        if SETTINGS_FILE.is_file():
+            settings = read_json(SETTINGS_FILE)
+            keyword, enabled = settings["keyword"], settings["enabled"]
+        self._update(keyword=keyword, baseKeyword=keyword)
+        if enabled:
+            self.start(keyword, continuous=True)
+
+    def start(self, keyword, *, continuous=False, remember=False):
+        keyword = " ".join(keyword.split())
         if not keyword:
             raise StudioError("请输入要采集的关键词。")
         with self.lock:
             if self.worker and self.worker.is_alive():
                 raise StudioError("已有自动采集正在运行。", 409)
+            if remember:
+                write_json(SETTINGS_FILE, {"enabled": True, "keyword": keyword})
             self.status = self._initial(keyword)
-            self.status.update(state="discovering", stage="正在查找相关笔记")
+            self.status.update(enabled=True, state="discovering", stage="正在查找相关笔记")
             self.cancel = Event()
             self.worker = Thread(target=self._run, args=(keyword, continuous), name="xhs-crawl", daemon=True)
             self.worker.start()
             return self.read()
 
-    def stop(self):
+    def stop(self, *, remember=False):
         with self.lock:
+            if remember:
+                write_json(SETTINGS_FILE, {"enabled": False, "keyword": self.status["baseKeyword"]})
+                self.status["enabled"] = False
             if self.worker and self.worker.is_alive() and self.status["state"] not in {"done", "stopped", "error"}:
                 self.cancel.set()
                 self.status.update(state="stopping", stage="正在结束当前操作", pauseUntil=None)
+            elif remember:
+                self.status.update(state="stopped", stage="", pauseUntil=None, message="已停止自动采集。", lastError="")
             return self.read()
 
     def _update(self, **changes):
@@ -196,9 +217,10 @@ class Crawl:
         )
         self.cancel.wait(seconds)
 
-    def _scan(self, keyword):
+    def _scan(self, keyword, limit):
         known = library.known_note_ids()
         notes = discover_notes(keyword, self.auth, self.cancel)
+        processed = 0
         try:
             for note_id, read_result in notes:
                 if self.cancel.is_set():
@@ -208,6 +230,7 @@ class Crawl:
                     continue
                 known.add(note_id)
                 attempted = self._increment("attempted")
+                processed += 1
                 self._update(state="collecting", stage="获取笔记", pauseUntil=None)
                 try:
                     data, images = read_result()
@@ -224,19 +247,28 @@ class Crawl:
                     self._increment("added")
                 if self.cancel.is_set():
                     break
-                resting = attempted % 10 == 0
+                resting = attempted % NOTES_PER_BREAK == 0
                 self._pause(60 if resting else uniform(1, 3), resting)
+                if processed == limit:
+                    break
                 self._update(state="discovering", stage="正在查找下一篇", pauseUntil=None)
         finally:
             notes.close()
+        return processed
 
     def _run(self, keyword, continuous=False):
         state, message = "done", "已处理当前关键词下找到的笔记。"
+        queries = deque([keyword])
+        if continuous and keyword == DEFAULT_KEYWORD:
+            queries.extend(f"{keyword} {suffix}" for suffix in KEYWORD_SUFFIXES)
+        limit = NOTES_PER_BREAK if len(queries) > 1 else None
+        empty_scans = 0
         try:
             while not self.cancel.is_set():
-                self._update(state="discovering", stage="正在查找相关笔记", pauseUntil=None, lastError="")
+                active_keyword = queries[0]
+                self._update(state="discovering", keyword=active_keyword, stage="正在查找相关笔记", pauseUntil=None, lastError="")
                 try:
-                    self._scan(keyword)
+                    processed = self._scan(active_keyword, limit)
                 except StudioError as error:
                     if not continuous or error.code not in {"rate_limit", "network"}:
                         raise
@@ -245,6 +277,12 @@ class Crawl:
                 else:
                     if not continuous:
                         break
+                    queries.rotate(-1)
+                    if limit:
+                        empty_scans = 0 if processed else empty_scans + 1
+                        if empty_scans < len(queries):
+                            continue
+                        empty_scans = 0
                     seconds = 300
                     stage = "本轮搜索结束，等待下一轮"
                 self._update(state="waiting", stage=stage, pauseUntil=time() + seconds)

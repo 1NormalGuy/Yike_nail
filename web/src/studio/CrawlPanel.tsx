@@ -5,7 +5,7 @@ import { api, message, type CrawlStatus } from './api';
 const activeStates = new Set<CrawlStatus['state']>(['discovering', 'collecting', 'waiting', 'resting', 'stopping']);
 
 export function CrawlPanel({ onChange }: { onChange: () => void }) {
-  const [keyword, setKeyword] = useState('美甲');
+  const [keyword, setKeyword] = useState('');
   const [status, setStatus] = useState<CrawlStatus>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -18,6 +18,7 @@ export function CrawlPanel({ onChange }: { onChange: () => void }) {
   function apply(next: CrawlStatus) {
     const last = previous.current;
     if (!last || last.added !== next.added || (next.state === 'error' && last.state !== 'error')) callback.current();
+    if (last?.baseKeyword !== next.baseKeyword) setKeyword(next.baseKeyword);
     previous.current = next;
     setStatus(next);
   }
@@ -72,17 +73,16 @@ export function CrawlPanel({ onChange }: { onChange: () => void }) {
       {active && <span className="connection saved"><span />运行中</span>}
     </div>
     <form onSubmit={event => void start(event)} className="crawl-form">
-      <label className="field">采集关键词<input value={active ? status.keyword : keyword} maxLength={60}
+      <label className="field">{active ? '正在搜索' : '采集关键词'}<input value={active ? status.keyword : keyword} maxLength={60}
         disabled={Boolean(active)} onChange={event => setKeyword(event.target.value)} /></label>
-      {active
-        ? <button type="button" className="button" disabled={busy || status.state === 'stopping'} onClick={() => void stop()}>
-          <Square size={15} />{status.state === 'stopping' ? '正在停止…' : '停止采集'}
-        </button>
-        : <button type="submit" className="button primary" disabled={busy || !status || !keyword.trim()}>
-          <Play size={16} />开始自动采集
-        </button>}
+      {(active || status?.enabled) && <button type="button" className="button" disabled={busy || status?.state === 'stopping'} onClick={() => void stop()}>
+        <Square size={15} />{status?.state === 'stopping' ? '正在停止…' : active ? '停止采集' : '关闭自动采集'}
+      </button>}
+      {!active && <button type="submit" className="button primary" disabled={busy || !status || !keyword.trim()}>
+        <Play size={16} />{status?.enabled ? '重新开始采集' : '开始自动采集'}
+      </button>}
     </form>
-    <p className="muted crawl-hint">每篇间隔 1–3 秒，每 10 篇休息 1 分钟。正文和整组图片校验通过后自动入库。</p>
+    <p className="muted crawl-hint">「美甲 本甲」会轮询简约、轻透、秋冬和猫眼。每篇间隔 1–3 秒，每 10 篇休息 1 分钟。正文和整组图片校验通过后自动入库。</p>
     {status && status.state !== 'idle' && <div className="crawl-progress">
       <div className="crawl-state">
         <p role="status">{status.stage || status.message}</p>

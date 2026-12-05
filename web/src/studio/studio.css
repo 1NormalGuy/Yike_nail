@@ -36,8 +36,8 @@
 .collect-panel textarea { min-height: 156px; }
 .collection-submit { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; }
 .collection-submit p { font-size: 13px; }
-.crawl-form { display: flex; align-items: end; gap: 8px; }
-.crawl-form .field { flex: 1; min-width: 0; }
+.crawl-form { display: flex; align-items: end; flex-wrap: wrap; gap: 8px; }
+.crawl-form .field { flex: 1 1 160px; min-width: 0; }
 .crawl-hint { margin-top: 8px; font-size: 12px; }
 .crawl-progress { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
 .crawl-state, .crawl-stats { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }

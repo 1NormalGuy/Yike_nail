@@ -9,7 +9,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import library, media, publish, xhs
 from .config import StudioError
-from .crawl import Crawl
+from .crawl import DEFAULT_KEYWORD, Crawl
 from .jobs import Jobs
 
 auth = xhs.Auth()
@@ -18,8 +18,7 @@ crawler = Crawl(auth)
 
 @asynccontextmanager
 async def lifespan(_app):
-    if os.getenv("YIKE_CONTINUOUS") == "1":
-        crawler.start(os.getenv("YIKE_KEYWORD", "美甲"), continuous=True)
+    crawler.restore(os.getenv("YIKE_KEYWORD", DEFAULT_KEYWORD), enabled=os.getenv("YIKE_CONTINUOUS") == "1")
     try:
         yield
     finally:
@@ -64,7 +63,7 @@ class RawInput(BaseModel):
 
 
 class CrawlInput(BaseModel):
-    keyword: str = Field(default="美甲", max_length=60)
+    keyword: str = Field(default=DEFAULT_KEYWORD, max_length=60)
 
 
 class CookieInput(BaseModel):
@@ -146,12 +145,12 @@ def crawl_status():
 
 @app.post("/api/xhs/crawl/start")
 def crawl_start(payload: CrawlInput):
-    return crawler.start(payload.keyword, continuous=os.getenv("YIKE_CONTINUOUS") == "1")
+    return crawler.start(payload.keyword, continuous=True, remember=True)
 
 
 @app.post("/api/xhs/crawl/stop")
 def crawl_stop():
-    return crawler.stop()
+    return crawler.stop(remember=True)
 
 
 @app.post("/api/palette")
