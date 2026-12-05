@@ -24,6 +24,7 @@ export interface Nail {
   palette: string[];
   taxonomy: Taxonomy;
   customTags: string[];
+  siteTags?: string[];
   wishlisted?: boolean;
   createdAt: string;
   updatedAt: string;

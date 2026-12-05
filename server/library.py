@@ -159,6 +159,10 @@ def save_entry(payload, nail_id):
                 "imageId": image_id(image),
                 "wishlisted": src in wishes,
             })
+        tags = list(dict.fromkeys(tag.strip() for tag in payload.customTags if tag.strip()))
+        previous_tags = set(current.get("customTags", []))
+        previously_added = set(current.get("siteTags", []))
+        site_tags = [tag for tag in tags if tag in previously_added or tag not in previous_tags]
         entry = {
             **current,
             "id": key,
@@ -167,9 +171,11 @@ def save_entry(payload, nail_id):
             "noteText": payload.noteText,
             "taxonomy": taxonomy,
             "palette": palette,
-            "customTags": list(dict.fromkeys(tag.strip() for tag in payload.customTags if tag.strip())),
+            "customTags": tags,
             "updatedAt": stamp,
         }
+        if site_tags or "siteTags" in current:
+            entry["siteTags"] = site_tags
         entry.pop("wishlisted", None)
         data["items"] = [entry if item["id"] == key else item for item in data["items"]]
 

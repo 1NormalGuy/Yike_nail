@@ -142,8 +142,11 @@ class CompleteIngestionTest(unittest.TestCase):
         response = self.client.patch(f"{url}/wish", json={"imageId": second["imageId"], "wished": True})
         self.assertEqual([image["wishlisted"] for image in response.json()["images"]], [False, True])
         payload = {field: nail[field] for field in ("title", "noteText", "taxonomy", "palette", "customTags")}
-        edited = self.client.put(url, json={**payload, "images": [second["src"], first["src"]]})
+        tags = [*payload["customTags"], "工作台标签"]
+        edited = self.client.put(url, json={**payload, "images": [second["src"], first["src"]], "customTags": tags})
         self.assertEqual(edited.status_code, 200, edited.text)
+        self.assertEqual(edited.json()["customTags"], tags)
+        self.assertEqual(edited.json()["siteTags"], ["工作台标签"])
         images = edited.json()["images"]
         self.assertEqual([photo["imageId"] for photo in images], [second["imageId"], first["imageId"]])
         self.assertEqual([photo["wishlisted"] for photo in images], [True, False])
