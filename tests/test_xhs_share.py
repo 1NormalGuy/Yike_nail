@@ -21,6 +21,39 @@ class ShareLinksTest(unittest.TestCase):
         self.assertEqual(xhs.links(text), [SHORT, old, direct])
         self.assertEqual(xhs.links("https://xhslink.cn.example.invalid/o/Fake"), [])
 
+    def test_search_page_is_not_a_note_but_rednote_result_links_are(self):
+        search = "https://www.rednote.com/search_result?keyword=%25E7%25BE%258E%25E7%2594%25B2&type=51"
+        original_search = f"{xhs.XHS}/search_result/?keyword=nail"
+        rednote = f"https://www.rednote.com/search_result/{NOTE_ID}?xsec_token=fixture%2Btoken&xsec_source=pc_search"
+        raw = f"{search}\n{rednote}\n{original_search}\n{SHORT}"
+        self.assertEqual(xhs.links(raw), [rednote, SHORT])
+        note = {"noteId": NOTE_ID, "title": "美甲", "desc": "正文", "imageList": ["https://img.xhscdn.com/fixture"]}
+        with patch.object(xhs, "request", return_value=(rednote, 200, b"")), \
+             patch.object(xhs, "pick_note", return_value=note):
+            captured, _ = xhs.fetch_note(rednote, xhs.Auth())
+        self.assertEqual(captured["sourceUrl"], rednote)
+
+    def test_rednote_login_does_not_mark_the_xiaohongshu_session_needed(self):
+        rednote = f"https://www.rednote.com/explore/{NOTE_ID}"
+        auth = Mock(spec=xhs.Auth)
+        with patch.object(xhs, "request", return_value=(rednote, 401, b"")), \
+             patch.object(xhs, "browser_note") as browser, \
+             self.assertRaisesRegex(xhs.StudioError, "Rednote 要求登录"):
+            xhs.fetch_note(rednote, auth)
+        auth.mark_needed.assert_not_called()
+        browser.assert_not_called()
+
+    def test_public_rednote_page_loads_without_the_xiaohongshu_session(self):
+        rednote = f"https://www.rednote.com/explore/{NOTE_ID}"
+        auth = Mock(spec=xhs.Auth)
+        note = {"noteId": NOTE_ID, "desc": "正文", "imageList": ["https://img.xhscdn.com/fixture"]}
+        with patch.object(xhs, "request", return_value=(rednote, 200, b"")), \
+             patch.object(xhs, "browser_note", return_value=(note, rednote)) as browser:
+            captured, _ = xhs.fetch_note(rednote, auth)
+        browser.assert_called_once_with(rednote, None)
+        auth.state.assert_not_called()
+        self.assertEqual(captured["sourceUrl"], rednote)
+
     def test_cn_short_link_fetches_the_signed_note(self):
         note_state = {
             "note": {"noteDetailMap": {NOTE_ID: {"note": {

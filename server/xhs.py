@@ -19,7 +19,9 @@ HEADERS = {
     "Accept-Language": "zh-CN,zh;q=0.9",
 }
 NOTE_HOSTS = ("xiaohongshu.com",)
-PAGE_HOSTS = (*NOTE_HOSTS, "xhslink.com", "xhslink.cn")
+REDNOTE_HOSTS = ("rednote.com",)
+NOTE_PAGE_HOSTS = (*NOTE_HOSTS, *REDNOTE_HOSTS)
+PAGE_HOSTS = (*NOTE_PAGE_HOSTS, "xhslink.com", "xhslink.cn")
 MEDIA_HOSTS = ("xhscdn.com", "xiaohongshu.com")
 LINK_HOSTS = "|".join(re.escape(host) for host in PAGE_HOSTS)
 LINK_PATTERN = re.compile(
@@ -28,9 +30,11 @@ LINK_PATTERN = re.compile(
     re.IGNORECASE,
 )
 NOTE_ID = re.compile(r"[a-f\d]{24}", re.IGNORECASE)
+NOTE_PATH = re.compile(rf"/(?:explore|discovery/item|search_result)/{NOTE_ID.pattern}/?", re.IGNORECASE)
 STATE_START = re.compile(r"window\.__INITIAL_STATE__\s*=\s*")
 JSON_TOKEN = re.compile(r'"(?:[^"\\]|\\.)*"|\bundefined\b|[{}]')
 LOGIN_BLOCKED = "小红书要求登录。请扫码登录，或粘贴有效 Cookie 后重试。"
+REDNOTE_LOGIN_BLOCKED = "Rednote 要求登录。请在原站打开笔记并复制分享链接。"
 VERIFICATION_REQUIRED = "小红书页面显示访问受限，采集已暂停。"
 RATE_LIMITED = "小红书暂时限制访问频率，请稍后重试。"
 CONNECTION_FAILED = "无法连接小红书，请检查网络连接。"
@@ -97,8 +101,12 @@ def links(raw):
             value = https_url(value)
         except ValueError:
             continue
-        if allowed(value, PAGE_HOSTS):
-            found.append(value)
+        if not allowed(value, PAGE_HOSTS):
+            continue
+        path = urlsplit(value).path.rstrip("/")
+        if path == "/search_result" or (allowed(value, REDNOTE_HOSTS) and not NOTE_PATH.fullmatch(path)):
+            continue
+        found.append(value)
     return list(dict.fromkeys(found))
 
 
@@ -164,7 +172,7 @@ def note_id_from(url):
 
 
 def note_page_target(url):
-    if allowed(url, NOTE_HOSTS) and note_id_from(url):
+    if allowed(url, NOTE_PAGE_HOSTS) and note_id_from(url):
         return url
     parts = urlsplit(url)
     if not allowed(url, NOTE_HOSTS) or "login" not in parts.path:
@@ -241,12 +249,16 @@ def normalize(note, url):
     body = description if isinstance(description, str) else ""
     topic = re.compile(r"#([^#\s]+?)\[话题\]#|#([^#\s]+)#")
     tags.extend(next(part for part in match.groups() if part) for match in topic.finditer(body))
-    query = urlencode([(key, value) for key, value in parse_qsl(urlsplit(url).query)
+    parts = urlsplit(url)
+    query = urlencode([(key, value) for key, value in parse_qsl(parts.query)
                        if key in {"xsec_token", "xsec_source"}])
+    source = f"{XHS}/explore/{note_id.lower()}"
+    if allowed(url, REDNOTE_HOSTS) and NOTE_PATH.fullmatch(parts.path):
+        source = urlunsplit(("https", parts.netloc, parts.path, "", ""))
     author = note.get("user") or note.get("author") or {}
     return {
         "xhsNoteId": note_id.lower(),
-        "sourceUrl": f"{XHS}/explore/{note_id.lower()}" + (f"?{query}" if query else ""),
+        "sourceUrl": source + (f"?{query}" if query else ""),
         "sourceType": "video_cover" if video else "image",
         "title": str(note.get("title") or "").strip() or body.strip()[:28] or "未命名美甲",
         "noteText": body,
@@ -444,6 +456,9 @@ def fetch_note(url, auth):
     issue = access_issue(final, status)
     if issue and issue.code != "login":
         raise issue
+    rednote = allowed(final, REDNOTE_HOSTS)
+    if issue and rednote:
+        raise StudioError(REDNOTE_LOGIN_BLOCKED, code="login")
     text = body.decode("utf-8", errors="replace")
     note = pick_note(parse_state(text), note_id_from(final))
     if not issue and note and any(isinstance(note.get(key), str) for key in ("desc", "description")):
@@ -451,13 +466,15 @@ def fetch_note(url, auth):
         return normalize(note, final)
     if any(marker in text for marker in ("笔记已被删除", "该笔记已删除", "作者仅自己可见", "笔记不存在")):
         raise StudioError("笔记无法访问，可能已删除或设为私密。", code="unavailable")
-    auth_state = auth.state()
+    auth_state = None if rednote else auth.state()
     target = note_page_target(final)
-    if auth_state and auth.has_session(auth_state.get("cookies", [])):
+    if (rednote and target and status < 400) or (auth_state and auth.has_session(auth_state.get("cookies", []))):
         try:
             detail, browser_url = browser_note(target or url, auth_state)
         except StudioError as error:
             if error.code == "login":
+                if rednote:
+                    raise StudioError(REDNOTE_LOGIN_BLOCKED, code="login") from error
                 auth.mark_needed(True, auth_state)
             raise
         if detail:

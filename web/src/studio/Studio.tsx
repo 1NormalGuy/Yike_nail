@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type MouseEvent } from 'react';
+import { useEffect, useRef, useState, type ClipboardEvent, type FormEvent, type MouseEvent } from 'react';
 import {
   ArrowUpRight, Camera, Check, CircleAlert, Clipboard, CloudUpload, ExternalLink, Images, Link2, LoaderCircle,
   LockKeyhole, QrCode, RotateCw,
@@ -10,6 +10,7 @@ import { Editor } from './Editor';
 import { CrawlPanel } from './CrawlPanel';
 import { LibraryPanel } from './LibraryPanel';
 import { PublishPanel } from './PublishPanel';
+import { copiedNoteLinks, searchPageUrl } from './searchImport';
 import './studio.css';
 
 const pages = {
@@ -18,6 +19,7 @@ const pages = {
   publish: { name: '发布', icon: CloudUpload },
 };
 type Page = keyof typeof pages;
+const MAX_LINK_INPUT = 50000;
 
 interface Task {
   id: string;
@@ -56,6 +58,8 @@ export default function Studio() {
   const [login, setLogin] = useState<LoginStatus>();
   const pending = useRef(new Set<string>());
   const queue = useRef(Promise.resolve());
+  const queueBlock = useRef('');
+  const searchPage = searchPageUrl(raw);
 
   async function refresh(authOnly = false) {
     try {
@@ -119,6 +123,10 @@ export default function Studio() {
 
   async function run(task: Task) {
     try {
+      if (queueBlock.current) {
+        patchTask(task.id, { state: 'error', error: `未解析。${queueBlock.current}` });
+        return;
+      }
       const job = await api<Job<Nail>>('xhs/extract', 'POST', { raw_input: task.url });
       const result = await waitForJob('xhs/jobs', job, progress => {
         if (progress.state === 'queued' || progress.state === 'running') {
@@ -128,8 +136,12 @@ export default function Studio() {
       patchTask(task.id, { state: 'done', title: result.title });
       void refresh();
     } catch (error) {
-      patchTask(task.id, { state: 'error', error: message(error) });
-      if (error instanceof ApiError && error.code === 'login') void refresh(true);
+      const reason = message(error);
+      patchTask(task.id, { state: 'error', error: reason });
+      if (error instanceof ApiError) {
+        if (error.code === 'login') void refresh(true);
+        if (error.code === 'verification' || error.code === 'rate_limit') queueBlock.current = reason;
+      }
     } finally {
       pending.current.delete(task.url);
     }
@@ -137,6 +149,7 @@ export default function Studio() {
 
   function schedule(task: Task) {
     if (pending.current.has(task.url)) return;
+    if (!pending.current.size) queueBlock.current = '';
     pending.current.add(task.url);
     patchTask(task.id, { state: 'queued', error: undefined });
     queue.current = queue.current.then(() => run(task));
@@ -144,6 +157,7 @@ export default function Studio() {
 
   async function collect(event: FormEvent) {
     event.preventDefault();
+    if (searchPage) return;
     setInputError('');
     setSubmitting(true);
     try {
@@ -160,6 +174,25 @@ export default function Studio() {
     } finally {
       setSubmitting(false);
     }
+  }
+
+  function pasteSearchResults(event: ClipboardEvent<HTMLTextAreaElement>) {
+    const html = event.clipboardData.getData('text/html');
+    if (!html) return;
+    const links = copiedNoteLinks(html, searchPage);
+    if (!links.length) return;
+    event.preventDefault();
+    const { selectionStart, selectionEnd } = event.currentTarget;
+    const batch = links.join('\n');
+    const next = searchPage ? batch : [raw.slice(0, selectionStart).trimEnd(), batch,
+      raw.slice(selectionEnd).trimStart()].filter(Boolean).join('\n');
+    if (next.length > MAX_LINK_INPUT) {
+      setInputError('复制的笔记链接太多，请分批粘贴。');
+      return;
+    }
+    setRaw(next);
+    setInputError('');
+    setNotice(`已识别 ${links.length} 条笔记链接`);
   }
 
   async function scan() {
@@ -224,17 +257,20 @@ export default function Studio() {
             <section className="studio-panel collect-panel">
               <form onSubmit={event => void collect(event)}>
                 <label className="field" htmlFor="raw-links">
-                  <span className="field-title"><Link2 size={19} />粘贴分享口令</span>
-                  <textarea id="raw-links" maxLength={50000} rows={7} value={raw}
-                    placeholder="粘贴小红书 App 复制的分享文字，或网页链接"
+                  <span className="field-title"><Link2 size={19} />粘贴链接或搜索结果</span>
+                  <textarea id="raw-links" maxLength={MAX_LINK_INPUT} rows={7} value={raw}
+                    placeholder="粘贴小红书分享口令、笔记链接或搜索页网址"
+                    onPaste={pasteSearchResults}
                     onChange={event => { setRaw(event.target.value); setInputError(''); }} />
                 </label>
                 <div className="collection-submit">
-                  <p className="muted">多条链接可以一并粘贴。</p>
-                  <button className="button primary" type="submit" disabled={submitting || !raw.trim() || !data}>
-                    {submitting ? <LoaderCircle className="spinner" size={16} /> : <Camera size={17} />}
-                    {submitting ? '识别链接中…' : '开始解析'}
-                  </button>
+                  <p className="muted">{searchPage ? '搜索结果加载后，选中并复制结果，再粘贴到这里。' : '可一并粘贴多条链接，或从浏览器复制已加载的搜索结果。'}</p>
+                  {searchPage
+                    ? <a className="button primary" href={searchPage.href} target="_blank" rel="noreferrer"><ExternalLink size={16} />打开搜索页</a>
+                    : <button className="button primary" type="submit" disabled={submitting || !raw.trim() || !data}>
+                      {submitting ? <LoaderCircle className="spinner" size={16} /> : <Camera size={17} />}
+                      {submitting ? '识别链接中…' : '开始解析'}
+                    </button>}
                 </div>
                 {inputError && <p className="alert danger" role="alert">{inputError}</p>}
               </form>
