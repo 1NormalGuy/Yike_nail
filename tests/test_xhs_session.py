@@ -30,14 +30,17 @@ class SessionTest(unittest.TestCase):
         return blocked.exception
 
     def test_search_verification_preserves_saved_session(self):
-        for path, status, expected in (
-            ("/website-login/error", 200, "verification"),
-            ("/search_result", 403, "verification"),
-            ("/search_result", 461, "verification"),
-            ("/search_result", 429, "rate_limit"),
+        for path, status, expected, reason in (
+            ("/website-login/error", 200, "verification", "登录错误页"),
+            ("/search_result", 403, "verification", "HTTP 403"),
+            ("/search_result", 461, "verification", "HTTP 461"),
+            ("/search_result", 471, "verification", "HTTP 471"),
+            ("/search_result", 429, "rate_limit", "限制访问频率"),
         ):
             with self.subTest(path=path, status=status):
-                self.assertEqual(self.search(path, status).code, expected)
+                error = self.search(path, status)
+                self.assertEqual(error.code, expected)
+                self.assertIn(reason, str(error))
                 self.assertEqual(self.auth.info()["state"], "saved")
                 self.assertEqual(self.auth.state(), self.saved)
 

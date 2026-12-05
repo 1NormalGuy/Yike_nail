@@ -31,7 +31,7 @@ NOTE_ID = re.compile(r"[a-f\d]{24}", re.IGNORECASE)
 STATE_START = re.compile(r"window\.__INITIAL_STATE__\s*=\s*")
 JSON_TOKEN = re.compile(r'"(?:[^"\\]|\\.)*"|\bundefined\b|[{}]')
 LOGIN_BLOCKED = "小红书要求登录。请扫码登录，或粘贴有效 Cookie 后重试。"
-VERIFICATION_REQUIRED = "小红书要求完成访问验证，采集已暂停。"
+VERIFICATION_REQUIRED = "小红书页面显示访问受限，采集已暂停。"
 RATE_LIMITED = "小红书暂时限制访问频率，请稍后重试。"
 CONNECTION_FAILED = "无法连接小红书，请检查网络连接。"
 
@@ -40,7 +40,11 @@ def access_issue(url, status=None):
     path = urlsplit(url).path.rstrip("/")
     if status == 429:
         return StudioError(RATE_LIMITED, code="rate_limit")
-    if status in {403, 461, 471} or path.startswith(("/website-login/error", "/404/sec_")):
+    if status in {403, 461, 471}:
+        return StudioError(f"小红书限制本次访问（HTTP {status}），采集已暂停。", code="verification")
+    if path.startswith("/website-login/error"):
+        return StudioError("小红书返回登录错误页，采集已暂停。", code="verification")
+    if path.startswith("/404/sec_"):
         return StudioError(VERIFICATION_REQUIRED, code="verification")
     if status == 401 or path in {"/login", "/website-login"}:
         return StudioError(LOGIN_BLOCKED, code="login")
