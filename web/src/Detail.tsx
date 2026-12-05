@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
 import { Maximize2, Minimize2, Play } from 'lucide-react';
-import { wishedByStudio, type Dimension, type Nail, type NailImage } from './data';
-import { Arrow, CloseButton, Dialog, NoteTags, Palette, Photo, SourceLink, Thumbnails, WishButton } from './ui';
+import { wishedByStudio, type Nail, type NailImage } from './data';
+import { Arrow, CloseButton, Dialog, Photo, SourceLink, Thumbnails, WishButton } from './ui';
 
 interface ImagePointer {
   x: number;
@@ -10,10 +10,9 @@ interface ImagePointer {
   startY: number;
 }
 
-export function Detail({ nail, startImage, isWished, onClose, onWish, onPlay, onTag }: {
+export function Detail({ nail, startImage, isWished, onClose, onWish, onPlay }: {
   nail: Nail; startImage: NailImage; isWished: (image: NailImage) => boolean;
   onClose: () => void; onWish: (image: NailImage) => void; onPlay: (image: NailImage) => void;
-  onTag: (key: Dimension, tag: string) => void;
 }) {
   const [index, setIndex] = useState(() => Math.max(0, nail.images.indexOf(startImage)));
   const [zoom, setZoom] = useState(1);
@@ -115,7 +114,7 @@ export function Detail({ nail, startImage, isWished, onClose, onWish, onPlay, on
   const ZoomIcon = zoom > 1 ? Minimize2 : Maximize2;
   return <Dialog title={nail.title} onClose={() => zoom > 1 ? resetZoom() : onClose()} className="detail-dialog">
     <div className="detail-dismiss"><CloseButton onClose={onClose} /></div>
-    <div className="detail-layout">
+    <article>
       <div className="detail-media">
         <div className="detail-frame">
           <div className="detail-carousel" ref={carousel} data-zoomed={zoom > 1} aria-label="美甲图片"
@@ -161,20 +160,10 @@ export function Detail({ nail, startImage, isWished, onClose, onWish, onPlay, on
           <SourceLink href={nail.sourceUrl} />
         </div>
       </div>
-      <div className="detail-info">
-        <header>
-          {(nail.authorName || nail.sourceType === 'video_cover') && <p className="muted detail-source">
-            {[nail.authorName, nail.sourceType === 'video_cover' ? '视频封面' : ''].filter(Boolean).join(' · ')}
-          </p>}
-          <h2>{nail.title}</h2>
-        </header>
-        {nail.noteText && <p className="note-text">{nail.noteText}</p>}
-        <NoteTags nail={nail} onTag={onTag} />
-        <div className="detail-palette"><h3>主色色板</h3><Palette colors={nail.palette} interactive /></div>
-        <div className="detail-actions">
-          <button type="button" className="button primary" onClick={() => onPlay(image)}><Play size={16} />从这张开始随心选</button>
-        </div>
-      </div>
-    </div>
+      <footer className="detail-footer">
+        <h2>{nail.title}</h2>
+        <button type="button" className="button primary" onClick={() => onPlay(image)}><Play size={16} />从这张开始随心选</button>
+      </footer>
+    </article>
   </Dialog>;
 }

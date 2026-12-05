@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Check, ChevronLeft, ChevronRight, ExternalLink, Heart, ImageOff, LayoutGrid, Play, X } from 'lucide-react';
-import { dimensions, photoAsset, toggleValue, type Catalog, type Dimension, type Nail, type NailImage, type Taxonomy } from './data';
+import { dimensions, photoAsset, toggleValue, type Catalog, type Dimension, type NailImage, type Taxonomy } from './data';
 
 export function Brand({ studio = false, href = './' }: { studio?: boolean; href?: string }) {
   return <a className="brand" href={href}>
@@ -108,19 +108,6 @@ export function TagOptions({ catalog, values, onChange, keys = dimensions }: {
         </button>)}
       </div>
     </fieldset>)}
-  </div>;
-}
-
-export function NoteTags({ nail, onTag }: {
-  nail: Nail; onTag?: (key: Dimension, value: string) => void;
-}) {
-  return <div className="pills note-tags">
-    {dimensions.flatMap(key =>
-      nail.taxonomy[key].map(value => onTag
-        ? <button type="button" key={`${key}-${value}`} className="pill" onClick={() => onTag(key, value)}>{value}</button>
-        : <span key={`${key}-${value}`} className="pill">{value}</span>
-      ))}
-    {nail.customTags.map(tag => <span key={tag} className="custom-tag">#{tag}</span>)}
   </div>;
 }
 

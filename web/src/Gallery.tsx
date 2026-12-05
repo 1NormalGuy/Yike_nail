@@ -188,9 +188,9 @@ export function Gallery() {
     setLocationState(readLocation());
   }
 
-  function changeTag(key: Dimension, tag: string, addOnly = false) {
+  function changeTag(key: Dimension, tag: string) {
     const values = filters.taxonomy[key];
-    const next = addOnly && values.includes(tag) ? values : toggleValue(values, tag);
+    const next = toggleValue(values, tag);
     apply({ ...filters, taxonomy: { ...filters.taxonomy, [key]: next } });
   }
 
@@ -289,8 +289,7 @@ export function Gallery() {
     {detail && <Detail key={wishKey(detail.nail, detail.image)} nail={detail.nail} startImage={detail.image}
       isWished={image => wished(detail.nail, image)}
       onClose={() => setDetail(undefined)} onWish={image => toggleWish(detail.nail, image)}
-      onPlay={image => setMode(true, detail.nail.id, imageId(image), filters.wish && !wished(detail.nail, image))}
-      onTag={(key, tag) => { setDetail(undefined); changeTag(key, tag, true); window.scrollTo(0, 0); }} />}
+      onPlay={image => setMode(true, detail.nail.id, imageId(image), filters.wish && !wished(detail.nail, image))} />}
     {playing && data && <Feed key={`${startId}:${startImage}`} entries={results} startId={startId} startImage={startImage} wishes={savedWishes}
       notice={notice} onWish={toggleWish} onClose={() => setMode(false)} onFilter={() => {
         setMode(false); setExpanded(true);
