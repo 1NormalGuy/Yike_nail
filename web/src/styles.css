@@ -312,8 +312,9 @@ button.pill:hover { border-color: var(--border-mist); color: var(--ink-primary);
 .feed-image .photo { position: relative; height: 100%; aspect-ratio: auto; border-radius: 0; }
 .feed-image .photo.loaded { background: transparent; }
 .feed-image .photo img { object-fit: scale-down; opacity: 1; transition: none; -webkit-user-drag: none; }
-.feed-progress { margin-inline: 6px; height: 3px; overflow: hidden; border-radius: var(--radius-full); background: rgb(250 244 238 / 20%); }
-.feed-progress > span { display: block; height: 100%; border-radius: inherit; background: rgb(250 244 238 / 85%); transform-origin: left; }
+.feed-progress { display: flex; gap: 4px; margin-inline: 6px; }
+.feed-progress > span { flex: 1; min-width: 0; height: 3px; border-radius: var(--radius-full); background: rgb(250 244 238 / 20%); }
+.feed-progress > .is-filled { background: rgb(250 244 238 / 85%); }
 .stage-counter {
   position: absolute; z-index: 3; inset: max(14px, calc(env(safe-area-inset-top) + 6px)) auto auto max(14px, env(safe-area-inset-left));
   padding: 5px 11px; border-radius: var(--radius-full); background: rgb(71 70 70 / 73%);

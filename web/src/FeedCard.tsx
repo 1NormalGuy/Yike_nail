@@ -11,19 +11,11 @@ export function FeedCard({ entry, picture, wishes, onPicture, onWish }: {
   const [expanded, setExpanded] = useState(false);
   const bodyId = useId();
   const track = useRef<HTMLDivElement>(null);
-  const progress = useRef<HTMLSpanElement>(null);
   const currentPicture = useRef(picture);
   currentPicture.current = picture;
   const locked = wishedByStudio(nail, image);
   const wished = locked || wishes.has(wishKey(nail, image));
   const tags = [...new Set([...dimensions.flatMap(key => nail.taxonomy[key]), ...(nail.siteTags ?? [])])];
-
-  function updateProgress(left: number, width: number) {
-    if (progress.current && width) {
-      const value = Math.max(1, Math.min(images.length, left / width + 1));
-      progress.current.style.transform = `scaleX(${value / images.length})`;
-    }
-  }
 
   useLayoutEffect(() => {
     const el = track.current;
@@ -33,7 +25,6 @@ export function FeedCard({ entry, picture, wishes, onPicture, onWish }: {
       if (!el.clientWidth || el.clientWidth === width) return;
       width = el.clientWidth;
       el.scrollLeft = currentPicture.current * width;
-      updateProgress(el.scrollLeft, width);
     };
     align();
     const observer = new ResizeObserver(align);
@@ -47,7 +38,6 @@ export function FeedCard({ entry, picture, wishes, onPicture, onWish }: {
         <div className="feed-pictures" ref={track} onScroll={event => {
           const { scrollLeft, clientWidth } = event.currentTarget;
           if (!clientWidth) return;
-          updateProgress(scrollLeft, clientWidth);
           const next = Math.max(0, Math.min(images.length - 1, Math.round(scrollLeft / clientWidth)));
           if (next !== currentPicture.current) onPicture(next);
         }}>
@@ -60,7 +50,9 @@ export function FeedCard({ entry, picture, wishes, onPicture, onWish }: {
           <SourceLink href={nail.sourceUrl} iconOnly />
         </div>
       </div>
-      <div className="feed-progress" hidden={images.length < 2} aria-hidden="true"><span ref={progress} /></div>
+      {images.length > 1 && <div className="feed-progress" aria-hidden="true">
+        {images.map((media, step) => <span key={imageId(media)} className={step <= picture ? 'is-filled' : undefined} />)}
+      </div>}
     </div>
     <section className="feed-caption">
       <h2>{nail.title}</h2>
