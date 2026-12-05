@@ -37,49 +37,55 @@ def search_note_links(urls):
     return candidates
 
 
-def _check_search(page, response, auth):
-    if response and response.status == 429:
-        raise StudioError("小红书暂时限制访问频率，自动采集已停下。", code="rate_limit")
-    path = urlsplit(page.url).path
-    if "login" in path or (response and response.status in {401, 403}):
-        auth.mark_needed(True)
-        raise StudioError(xhs.LOGIN_BLOCKED, code="login")
+def _check_search(page, response, auth, session):
     if not xhs.allowed(page.url, xhs.NOTE_HOSTS):
         raise StudioError("搜索页跳转到了其他站点，自动采集已停下。", code="verification")
+    issue = xhs.access_issue(page.url, response.status if response else None)
+    if issue and issue.code != "login":
+        raise issue
     if page.get_by_text("安全限制", exact=True).first.is_visible():
-        raise StudioError("小红书显示安全限制，自动采集已停下。", code="verification")
+        raise StudioError(xhs.VERIFICATION_REQUIRED, code="verification")
+    if issue:
+        auth.mark_needed(True, session)
+        raise issue
 
 
-def _read_result(page, auth, note_id, url, rate_limited):
+def _read_result(page, auth, session, note_id, url, restrictions):
     search_url = page.url
     anchors = page.locator(NOTE_ANCHORS).and_(page.locator(f'a[href*="{note_id}"]')).filter(visible=True)
+    access_denied = False
     try:
         anchors.first.click(timeout=6500)
         try:
             page.locator("#noteContainer, .note-content").first.wait_for(state="visible", timeout=6500)
         except BrowserTimeout:
             pass
-        if rate_limited.is_set():
-            raise StudioError("小红书暂时限制访问频率，自动采集已停下。", code="rate_limit")
-        _check_search(page, None, auth)
+        if restrictions:
+            raise restrictions[0]
+        _check_search(page, None, auth, session)
         note = xhs.read_browser_note(page, note_id)
-        if rate_limited.is_set():
-            raise StudioError("小红书暂时限制访问频率，自动采集已停下。", code="rate_limit")
+        if restrictions:
+            raise restrictions[0]
+        _check_search(page, None, auth, session)
         if not note:
             if page.get_by_text("扫码登录", exact=True).first.is_visible():
-                auth.mark_needed(True)
+                auth.mark_needed(True, session)
                 raise StudioError(xhs.LOGIN_BLOCKED, code="login")
             raise StudioError("原帖图集未加载完成，已跳过这篇笔记。", code="incomplete_gallery")
         source = page.url if parse_qs(urlsplit(page.url).query).get("xsec_token") else url
         capture = xhs.normalize(note, source)
         if capture[0]["xhsNoteId"] != note_id:
             raise StudioError("打开的笔记与搜索结果不一致，已跳过。", code="unavailable")
-        auth.mark_needed(False)
+        if session:
+            auth.mark_needed(False, session)
         return capture
+    except StudioError as error:
+        access_denied = error.code in STOP_CODES
+        raise
     except BrowserTimeout as error:
         raise StudioError("这篇搜索结果暂时无法打开。", code="unavailable") from error
     finally:
-        if page.url != search_url and not rate_limited.is_set() and "login" not in urlsplit(page.url).path:
+        if page.url != search_url and not restrictions and not access_denied:
             page.go_back(wait_until="domcontentloaded", timeout=12000)
 
 
@@ -87,39 +93,45 @@ def discover_notes(keyword, auth, cancel):
     address = f"{xhs.XHS}/search_result?" + urlencode({"keyword": keyword, "type": "51"})
     try:
         with sync_playwright() as playwright, xhs.start_chromium(playwright, headless=True) as browser:
-            context = browser.new_context(storage_state=auth.state(), locale="zh-CN")
+            session = auth.state()
+            context = browser.new_context(storage_state=session, locale="zh-CN")
             page = context.new_page()
-            rate_limited = Event()
+            restrictions = []
 
-            def record_limit(response):
-                if response.status == 429 and xhs.allowed(response.url, xhs.NOTE_HOSTS):
-                    rate_limited.set()
+            def record_restriction(response):
+                if (not restrictions and response.status in {429, 461, 471}
+                        and xhs.allowed(response.url, xhs.NOTE_HOSTS)):
+                    restrictions.append(xhs.access_issue(response.url, response.status))
 
-            page.on("response", record_limit)
+            page.on("response", record_restriction)
             response = page.goto(address, wait_until="domcontentloaded", timeout=18000)
-            _check_search(page, response, auth)
+            if restrictions:
+                raise restrictions[0]
+            _check_search(page, response, auth, session)
             anchors = page.locator(NOTE_ANCHORS)
             try:
                 anchors.first.wait_for(state="attached", timeout=7500)
             except BrowserTimeout:
-                _check_search(page, response, auth)
+                if restrictions:
+                    raise restrictions[0]
+                _check_search(page, response, auth, session)
                 if page.get_by_text("扫码登录", exact=True).first.is_visible():
-                    auth.mark_needed(True)
+                    auth.mark_needed(True, session)
                     raise StudioError(xhs.LOGIN_BLOCKED, code="login")
                 return
             seen = set()
             unchanged = 0
             while not cancel.is_set() and unchanged < 3:
-                if rate_limited.is_set():
-                    raise StudioError("小红书暂时限制访问频率，自动采集已停下。", code="rate_limit")
-                _check_search(page, response, auth)
+                if restrictions:
+                    raise restrictions[0]
+                _check_search(page, response, auth, session)
                 candidates = search_note_links(anchors.evaluate_all("(links) => links.map(link => link.href)"))
                 fresh = [note_id for note_id in candidates if note_id not in seen]
                 for note_id in fresh:
                     if cancel.is_set():
                         return
                     seen.add(note_id)
-                    yield note_id, partial(_read_result, page, auth, note_id, candidates[note_id], rate_limited)
+                    yield note_id, partial(_read_result, page, auth, session, note_id, candidates[note_id], restrictions)
                 unchanged = 0 if fresh else unchanged + 1
                 if cancel.is_set() or unchanged >= 3:
                     return

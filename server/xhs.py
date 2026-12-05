@@ -30,8 +30,21 @@ LINK_PATTERN = re.compile(
 NOTE_ID = re.compile(r"[a-f\d]{24}", re.IGNORECASE)
 STATE_START = re.compile(r"window\.__INITIAL_STATE__\s*=\s*")
 JSON_TOKEN = re.compile(r'"(?:[^"\\]|\\.)*"|\bundefined\b|[{}]')
-LOGIN_BLOCKED = "小红书要求登录或验证。请扫码登录，或粘贴有效 Cookie 后重试。"
+LOGIN_BLOCKED = "小红书要求登录。请扫码登录，或粘贴有效 Cookie 后重试。"
+VERIFICATION_REQUIRED = "小红书要求完成访问验证，采集已暂停。"
+RATE_LIMITED = "小红书暂时限制访问频率，请稍后重试。"
 CONNECTION_FAILED = "无法连接小红书，请检查网络连接。"
+
+
+def access_issue(url, status=None):
+    path = urlsplit(url).path.rstrip("/")
+    if status == 429:
+        return StudioError(RATE_LIMITED, code="rate_limit")
+    if status in {403, 461, 471} or path.startswith(("/website-login/error", "/404/sec_")):
+        return StudioError(VERIFICATION_REQUIRED, code="verification")
+    if status == 401 or path in {"/login", "/website-login"}:
+        return StudioError(LOGIN_BLOCKED, code="login")
+    return None
 
 
 def local_proxy():
@@ -287,14 +300,14 @@ class Auth:
                 return {"state": "saved", "label": "已保存登录状态"}
             return {"state": "public", "label": "公开笔记采集可用" if self.verified_public else "可尝试采集公开笔记"}
 
-    def mark_needed(self, value):
+    def mark_needed(self, value, attempted_state):
         with self.lock:
-            self.needs_login = value
+            if self.state() == attempted_state:
+                self.needs_login = value
 
     def mark_public(self):
         with self.lock:
             self.verified_public = True
-            self.needs_login = False
 
     def save(self, state):
         with self.lock:
@@ -337,20 +350,27 @@ class Auth:
                 browser = start_chromium(playwright, headless=False)
                 context = browser.new_context(locale="zh-CN")
                 page = context.new_page()
-                page.goto(f"{XHS}/login", wait_until="domcontentloaded", timeout=20000)
+                response = page.goto(f"{XHS}/login", wait_until="domcontentloaded", timeout=20000)
+                issue = access_issue(page.url, response.status if response else None)
+                if issue and issue.code != "login":
+                    raise issue
                 # The signed-in site replaces its login entry after the QR flow completes.
                 login_entry = page.get_by_text("登录", exact=True).first
+                qr_prompt = page.get_by_text("扫码登录", exact=True).first
                 try:
                     login_entry.click(timeout=3500)
                 except BrowserError:
                     pass
                 deadline = monotonic() + 180
                 while monotonic() < deadline and not page.is_closed() and browser.is_connected():
-                    if "/website-login/error" in urlsplit(page.url).path:
-                        result = {"state": "error", "message": "小红书暂时限制此窗口登录。可在常用浏览器登录后粘贴 Cookie。"}
-                        break
+                    issue = access_issue(page.url)
+                    if issue and issue.code != "login":
+                        raise issue
+                    if page.get_by_text("安全限制", exact=True).first.is_visible():
+                        raise StudioError(VERIFICATION_REQUIRED, code="verification")
                     cookies = context.cookies([XHS])
-                    if allowed(page.url, NOTE_HOSTS) and self.has_session(cookies) and not login_entry.is_visible():
+                    if (not issue and allowed(page.url, NOTE_HOSTS) and self.has_session(cookies)
+                            and not login_entry.is_visible() and not qr_prompt.is_visible()):
                         self.save(context.storage_state())
                         result = {"state": "success", "message": "已保存登录状态。"}
                         break
@@ -401,9 +421,14 @@ def browser_note(url, auth_state):
             browser = start_chromium(playwright, headless=True)
             context = browser.new_context(storage_state=auth_state, locale="zh-CN")
             page = context.new_page()
-            page.goto(url, wait_until="domcontentloaded", timeout=18000)
-            if not allowed(page.url, PAGE_HOSTS) or "login" in urlsplit(page.url).path:
-                return None, url
+            response = page.goto(url, wait_until="domcontentloaded", timeout=18000)
+            if not allowed(page.url, PAGE_HOSTS):
+                raise StudioError("笔记跳转到了小红书以外的页面。", code="verification")
+            issue = access_issue(page.url, response.status if response else None)
+            if issue:
+                raise issue
+            if page.get_by_text("安全限制", exact=True).first.is_visible():
+                raise StudioError(VERIFICATION_REQUIRED, code="verification")
             identifier = note_id_from(page.url) or note_id_from(url)
             return read_browser_note(page, identifier), page.url
     except BrowserError as error:
@@ -412,32 +437,33 @@ def browser_note(url, auth_state):
 
 def fetch_note(url, auth):
     final, status, body = request(url, PAGE_HOSTS, 6_000_000)
+    issue = access_issue(final, status)
+    if issue and issue.code != "login":
+        raise issue
     text = body.decode("utf-8", errors="replace")
     note = pick_note(parse_state(text), note_id_from(final))
-    if note and any(isinstance(note.get(key), str) for key in ("desc", "description")):
+    if not issue and note and any(isinstance(note.get(key), str) for key in ("desc", "description")):
         auth.mark_public()
         return normalize(note, final)
-    if status == 429:
-        raise StudioError("小红书暂时限制访问频率，请稍后重试。", code="rate_limit")
     if any(marker in text for marker in ("笔记已被删除", "该笔记已删除", "作者仅自己可见", "笔记不存在")):
         raise StudioError("笔记无法访问，可能已删除或设为私密。", code="unavailable")
     auth_state = auth.state()
+    target = note_page_target(final)
     if auth_state and auth.has_session(auth_state.get("cookies", [])):
-        target = note_page_target(final)
-        detail, browser_url = browser_note(target or url, auth_state)
+        try:
+            detail, browser_url = browser_note(target or url, auth_state)
+        except StudioError as error:
+            if error.code == "login":
+                auth.mark_needed(True, auth_state)
+            raise
         if detail:
-            auth.mark_needed(False)
             if target and note_id_from(target) == note_id_from(browser_url):
                 if not dict(parse_qsl(urlsplit(browser_url).query)).get("xsec_token"):
                     browser_url = target
             return normalize(detail, browser_url)
-    if note:
-        raise StudioError("原帖详情未返回正文，请稍后重新采集。", code="incomplete_gallery")
-    path = urlsplit(final).path
-    if status in {401, 403, 461, 471} or "login" in path or "/404/sec_" in path or auth_state:
-        auth.mark_needed(True)
-        raise StudioError(LOGIN_BLOCKED, code="login")
-    if status >= 400 or not note_id_from(final):
-        raise StudioError("笔记无法访问，请确认分享链接仍有效。", code="unavailable")
-    auth.mark_needed(True)
-    raise StudioError(LOGIN_BLOCKED, code="login")
+    elif issue:
+        auth.mark_needed(True, auth_state)
+        raise issue
+    if note or (target and status < 400):
+        raise StudioError("原帖详情未返回完整内容，请稍后重新采集。", code="incomplete_gallery")
+    raise StudioError("笔记无法访问，请确认分享链接仍有效。", code="unavailable")

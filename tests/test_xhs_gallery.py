@@ -1,11 +1,11 @@
+from contextlib import nullcontext
 import json
 import unittest
-from threading import Event
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from playwright.sync_api import Error, sync_playwright
 
-from server import crawl, xhs
+from server import crawl, library, media, xhs
 
 NOTE_ID = "0123456789abcdef01234567"
 NOTE_URL = f"{xhs.XHS}/explore/{NOTE_ID}"
@@ -53,10 +53,12 @@ class BrowserGalleryTest(unittest.TestCase):
         _, candidates = xhs.normalize(note, NOTE_URL)
         self.assertEqual(candidates, [["https://img.xhscdn.com/only"]])
 
-    def test_automatic_capture_reads_the_gallery_after_opening_a_search_result(self):
-        page = self.browser.new_page()
-        self.addCleanup(page.close)
-        search_url = f"{xhs.XHS}/search_result?keyword=test"
+    def test_automatic_capture_uses_saved_session_and_reads_the_full_gallery(self):
+        session = {"cookies": [{
+            "name": "web_session", "value": "fixture", "domain": ".xiaohongshu.com", "path": "/",
+            "expires": -1, "httpOnly": True, "secure": True, "sameSite": "Lax",
+        }], "origins": []}
+        received_cookies = []
         preview = json.dumps(note_state(["cover"]))
         detail = json.dumps(note_state(["cover", "detail"], loaded=True))
         search_html = f"""<a href="/explore/{NOTE_ID}">图集示例</a><script>
@@ -68,12 +70,33 @@ class BrowserGalleryTest(unittest.TestCase):
             setTimeout(() => {{ window.__INITIAL_STATE__ = {detail}; }}, 300);
           }};
         </script>"""
-        page.route("**/*", lambda route: route.fulfill(content_type="text/html; charset=utf-8", body=search_html))
-        page.goto(search_url)
-        note, candidates = crawl._read_result(page, Mock(spec=xhs.Auth), NOTE_ID, NOTE_URL, Event())
+        def respond(route):
+            if "/search_result?" in route.request.url:
+                received_cookies.append(route.request.all_headers().get("cookie"))
+            route.fulfill(content_type="text/html; charset=utf-8", body=search_html)
+
+        def make_context(**kwargs):
+            context = self.browser.new_context(**kwargs)
+            self.addCleanup(context.close)
+            context.route("**/*", respond)
+            return context
+
+        auth = Mock(spec=xhs.Auth)
+        auth.state.return_value = session
+        browser = Mock()
+        browser.new_context.side_effect = make_context
+        worker = crawl.Crawl(auth)
+        with patch.object(crawl, "sync_playwright", return_value=nullcontext()), \
+             patch.object(xhs, "start_chromium", return_value=nullcontext(browser)), \
+             patch.object(library, "known_note_ids", return_value=set()), \
+             patch.object(worker, "_pause"), patch.object(media, "ingest_note") as ingest:
+            self.assertEqual(worker._scan("美甲", limit=1), 1)
+
+        note, candidates, _ = ingest.call_args.args
+        self.assertIn("web_session=fixture", received_cookies)
+        self.assertEqual(worker.read()["added"], 1)
         self.assertEqual(note["xhsNoteId"], NOTE_ID)
         self.assertEqual(len(candidates), 2)
-        self.assertEqual(page.url, search_url)
 
 
 if __name__ == "__main__":
