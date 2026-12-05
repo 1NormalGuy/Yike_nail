@@ -186,12 +186,12 @@ def delete_nail(nail_id: str):
 
 @app.get("/api/publish")
 def publish_status():
-    return publish.status()
+    return {**publish.status(), "job": publish_jobs.latest()}
 
 
 @app.post("/api/publish/push")
 def publish_start():
-    return publish_jobs.start(publish.push)
+    return publish_jobs.start(publish.push, reuse_pending=True)
 
 
 @app.get("/api/publish/jobs/{key}")

@@ -35,6 +35,12 @@ export interface Job<T> {
   result?: T;
 }
 
+export interface PublishResult {
+  url: string;
+  commit: string;
+  deployed: boolean;
+}
+
 export interface PublishStatus {
   nails: number;
   images: number;
@@ -46,6 +52,7 @@ export interface PublishStatus {
   ahead: boolean;
   localChanges: boolean;
   synced: boolean;
+  job: Job<PublishResult> | null;
 }
 
 export interface StudioData {

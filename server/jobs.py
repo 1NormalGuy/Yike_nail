@@ -18,9 +18,16 @@ class Jobs:
                 raise StudioError("该任务已结束，请重新发起。", 404)
             return deepcopy(self.jobs[key])
 
-    def start(self, operation):
+    def latest(self):
+        with self.lock:
+            key = next(reversed(self.jobs), None)
+            return deepcopy(self.jobs[key]) if key is not None else None
+
+    def start(self, operation, *, reuse_pending=False):
         with self.lock:
             pending = [job for job in self.jobs.values() if job["state"] in {"queued", "running"}]
+            if reuse_pending and pending:
+                return deepcopy(pending[-1])
             if len(pending) >= 80:
                 raise StudioError("任务队列已满，请稍后再试。", 429)
             completed = [key for key, job in self.jobs.items() if job["state"] in {"done", "error"}]

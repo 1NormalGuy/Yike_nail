@@ -26,17 +26,20 @@ def sync():
     status = api("publish")
     if not status["canPush"] or (status["url"] or "").casefold() != PAGES_URL.casefold():
         raise RuntimeError(status["issue"] or "当前远程仓库与 1NormalGuy/Yike_nail 不一致。")
-    if status["synced"]:
-        return "灵感库已同步。"
+    latest_result = (status.get("job") or {}).get("result", {})
+    if status["synced"] and latest_result.get("deployed") is not False:
+        return "GitHub 数据已同步。"
 
     job = api("publish/push", post=True)
-    deadline = time.monotonic() + 180
+    deadline = time.monotonic() + 30 * 60
     while job["state"] in {"queued", "running"} and time.monotonic() < deadline:
         time.sleep(2)
         job = api(f"publish/jobs/{job['id']}")
     if job["state"] == "done":
-        return f"已推送 {job['result']['commit'][:12]} 至 origin/main。"
-    raise RuntimeError(job.get("error") or "等待推送超过三分钟。")
+        result = job["result"]
+        stage = "Pages 已上线。" if result.get("deployed") else "等待 Pages 上线。"
+        return f"已推送 {result['commit'][:12]} 至 origin/main。{stage}"
+    raise RuntimeError(job.get("error") or "等待发布超过 30 分钟。")
 
 
 def log(message):

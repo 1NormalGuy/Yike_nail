@@ -21,7 +21,7 @@ YIKE_API_PORT=8766 YIKE_CONTINUOUS=1 ./start_studio.sh --no-open
 YIKE_API_PORT=8766 .venv/bin/python scripts/hourly_push.py
 ```
 
-同步脚本持续运行。每小时检查一次灵感库，有改动时提交并推送到 `1NormalGuy/Yike_nail` 的 `main`。同步失败会保留本地改动，下次检查会重试。加上 `--once` 可以立即检查一次。推送会触发 GitHub Actions 更新网站，Git 凭据使用本机配置。[GitHub Pages 工作流文档](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages)
+同步脚本持续运行。每小时检查一次灵感库，有改动时提交并推送到 `1NormalGuy/Yike_nail` 的 `main`。同步失败会保留本地改动，下次检查会重试。加上 `--once` 可以立即检查一次。推送会触发 GitHub Actions 更新网站，Git 凭据使用本机配置。工作台的「发布」页会显示上传进度，并在核对线上数据后标记已上线。[GitHub Pages 工作流文档](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages)
 
 ## 数据
 

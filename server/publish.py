@@ -1,7 +1,14 @@
+import gzip
 import json
 import os
 import re
+import signal
 import subprocess
+from collections import deque
+from http.client import HTTPException
+from threading import Thread
+from time import monotonic, sleep
+from urllib.request import Request, urlopen
 
 from . import library
 from .config import ROOT, StudioError
@@ -11,6 +18,9 @@ TARGETS = [DATA_PATH, "web/public/data/taxonomy.json", "web/public/media/nails"]
 GITHUB = re.compile(r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)"
                     r"([A-Za-z0-9-]+)/([A-Za-z0-9._-]+?)(?:\.git)?/?$")
 REMOTE = "refs/remotes/origin/main"
+PUSH_TIMEOUT = 1200
+PAGES_TIMEOUT = 300
+WRITING = re.compile(r"^Writing objects:\s+(\d+)%")
 
 
 def git(*args, timeout=12):
@@ -94,11 +104,65 @@ def _checked(result, message, update, *, push=False):
             message = "远程 main 有新提交，请先同步后重新发布。"
         elif any(word in error for word in ("permission denied", "authentication", "403", "could not read username", "password")):
             message = "GitHub 认证失败，请检查本机 Git 登录或 SSH 密钥。"
+        elif "http 413" in error or "error: 413" in error or "payload too large" in error:
+            message = "网络代理或 GitHub 拒绝了本次上传大小，提交已保存在本地。"
         elif "could not resolve" in error or "timed out" in error or "connect" in error:
             message = "无法连接 GitHub，请检查网络后重试。"
     # Raw Git errors may contain a credential-bearing URL.
     update(log=message)
     raise StudioError(message, code="git")
+
+
+def _upload(commit, update):
+    command = ["git", "-C", str(ROOT), "push", "--progress", "origin", f"{commit}:refs/heads/main"]
+    output = deque(maxlen=30)
+    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          text=True, encoding="utf-8", errors="replace", start_new_session=True,
+                          env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"}) as process:
+        def read_progress():
+            for line in process.stdout:
+                output.append(line)
+                match = WRITING.match(line)
+                if match:
+                    progress = int(match[1])
+                    update(f"发送文件 {progress}%" if progress < 100 else "等待 GitHub 接收")
+
+        reader = Thread(target=read_progress, daemon=True, name="git-push-progress")
+        reader.start()
+        try:
+            code = process.wait(timeout=PUSH_TIMEOUT)
+        except subprocess.TimeoutExpired as error:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            process.wait()
+            raise StudioError("上传超过 20 分钟，提交已保存在本地，可以重试。", code="git") from error
+        finally:
+            reader.join(timeout=5)
+    return subprocess.CompletedProcess(command, code, "", "".join(output))
+
+
+def _confirm_pages(url, commit, expected):
+    deadline = monotonic() + PAGES_TIMEOUT
+    request = Request(
+        f"{url}data/nails.json?revision={commit}",
+        headers={"Cache-Control": "no-cache", "Accept-Encoding": "gzip"},
+    )
+    while monotonic() < deadline:
+        try:
+            with urlopen(request, timeout=10) as response:
+                if response.headers.get("Content-Encoding") == "gzip":
+                    with gzip.GzipFile(fileobj=response) as compressed:
+                        actual = compressed.read(len(expected) + 1)
+                else:
+                    actual = response.read(len(expected) + 1)
+                if actual == expected:
+                    return True
+        except (OSError, EOFError, HTTPException):
+            pass
+        sleep(8)
+    return False
 
 
 def push(update):
@@ -122,9 +186,19 @@ def push(update):
             _checked(changed, "无法检查待提交的改动。", update)
         else:
             update(log="本地没有新的灵感库文件改动")
-        commit = git("rev-parse", "HEAD").stdout.strip()
-    update("推送中", "正在推送到 origin/main")
-    _checked(git("push", "origin", f"{commit}:refs/heads/main", timeout=120),
-             "推送失败，提交保留在本地，可以再次发布。", update, push=True)
-    update("已推送", "GitHub 已接收。Pages 工作流将在推送后部署。")
-    return {"url": url, "commit": commit}
+        head = git("rev-parse", "HEAD")
+        _checked(head, "无法读取当前提交。", update)
+        commit = head.stdout.strip()
+        snapshot = git("show", f"{commit}:{DATA_PATH}")
+        _checked(snapshot, "无法读取已提交的灵感库。", update)
+        already_pushed = git("rev-parse", "--verify", REMOTE).stdout.strip() == commit
+    if not already_pushed:
+        update("推送到 GitHub", "正在上传已提交的笔记和图片。")
+        _checked(_upload(commit, update), "推送失败，提交保留在本地，可以再次发布。", update, push=True)
+    update("等待 Pages 部署", "GitHub 已接收，正在核对线上灵感库。")
+    deployed = _confirm_pages(url, commit, snapshot.stdout.encode("utf-8"))
+    if deployed:
+        update("已上线", "线上数据与本次发布的提交一致。")
+    else:
+        update("已推送", "暂未确认 Pages 上线，可以再次核查。")
+    return {"url": url, "commit": commit, "deployed": deployed}
