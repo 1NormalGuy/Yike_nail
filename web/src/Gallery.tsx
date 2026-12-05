@@ -12,20 +12,22 @@ import { Feed } from './Feed';
 const WISH_KEY = 'yike-photo-wishes-v2';
 const LEGACY_WISH_KEY = 'yike-wishes-v1';
 const FIRST_CARD_KEY = 'yike-gallery-first-card';
+const FIRST_NOTE_KEY = 'yike-feed-first-note';
 const PAGE_SIZE = 30;
 
 function newGalleryOrder() {
-  const seed = Math.floor(Math.random() * 0x1_0000_0000);
-  let previousFirst = '';
+  const order = { seed: Math.floor(Math.random() * 0x1_0000_0000), previousCard: '', previousNote: '' };
   try {
-    previousFirst = sessionStorage.getItem(FIRST_CARD_KEY) ?? '';
+    order.previousCard = sessionStorage.getItem(FIRST_CARD_KEY) ?? '';
+    order.previousNote = sessionStorage.getItem(FIRST_NOTE_KEY) ?? '';
   } catch {
     // The seeded order also works when session storage is unavailable.
   }
-  return { seed, previousFirst };
+  return order;
 }
 
-function cardRank(key: string, seed: number) {
+function shuffleRank(key: string, seed: number, previousFirst: string) {
+  if (key === previousFirst) return Number.MAX_SAFE_INTEGER;
   let hash = seed;
   for (let index = 0; index < key.length; index++) {
     hash = Math.imul(hash ^ key.charCodeAt(index), 0x01000193);
@@ -173,19 +175,27 @@ export function Gallery() {
   const cards = useMemo(() => results.flatMap(({ nail, images }) =>
     (filters.wish ? images : images.slice(0, 1)).map(image => {
       const key = wishKey(nail, image);
-      const rank = key === galleryOrder.previousFirst ? Number.MAX_SAFE_INTEGER : cardRank(key, galleryOrder.seed);
+      const rank = shuffleRank(key, galleryOrder.seed, galleryOrder.previousCard);
       return { nail, image, key, rank };
     })).sort((first, second) => first.rank - second.rank), [results, filters.wish, galleryOrder]);
+  const feedEntries = useMemo(() => results.map(entry => {
+    const id = entry.nail.id;
+    const rank = id === startId ? -1 : shuffleRank(id, galleryOrder.seed, galleryOrder.previousNote);
+    return { entry, rank };
+  }).sort((first, second) => first.rank - second.rank).map(({ entry }) => entry), [results, galleryOrder, startId]);
 
   const firstCard = cards[0]?.key;
+  const firstNote = feedEntries[0]?.nail.id;
   useEffect(() => {
-    if (!firstCard || playing) return;
+    if (playing && startId) return;
+    const first = playing ? firstNote : firstCard;
+    if (!first) return;
     try {
-      sessionStorage.setItem(FIRST_CARD_KEY, firstCard);
+      sessionStorage.setItem(playing ? FIRST_NOTE_KEY : FIRST_CARD_KEY, first);
     } catch {
-      // Browsing does not depend on saving the previous first card.
+      // Browsing does not depend on saving the previous first item.
     }
-  }, [firstCard, playing]);
+  }, [firstCard, firstNote, playing, startId]);
 
   useEffect(() => {
     const tail = sentinel.current;
@@ -325,7 +335,7 @@ export function Gallery() {
       isWished={image => wished(detail.nail, image)}
       onClose={() => setDetail(undefined)} onWish={image => toggleWish(detail.nail, image)}
       onPlay={image => setMode(true, detail.nail.id, imageId(image), filters.wish && !wished(detail.nail, image))} />}
-    {playing && data && <Feed key={`${startId}:${startImage}`} entries={results} startId={startId} startImage={startImage} wishes={savedWishes}
+    {playing && data && <Feed key={`${startId}:${startImage}`} entries={feedEntries} startId={startId} startImage={startImage} wishes={savedWishes}
       notice={notice} onWish={toggleWish} onClose={() => setMode(false)} onFilter={() => {
         setMode(false); setExpanded(true);
         window.requestAnimationFrame(() => filterToggle.current?.focus());
