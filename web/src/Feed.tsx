@@ -20,15 +20,34 @@ function canScrollBody(target: EventTarget | null, direction: number) {
   return body && (direction < 0 ? body.scrollTop > 0 : body.scrollTop + body.clientHeight < body.scrollHeight - 1);
 }
 
+type Axis = 'horizontal' | 'vertical';
+
+function swipeAxis(dx: number, dy: number): Axis | undefined {
+  const x = Math.abs(dx);
+  const y = Math.abs(dy);
+  if (Math.max(x, y) < 20) return;
+  if (x >= y * 1.4) return 'horizontal';
+  if (y >= x * 1.4) return 'vertical';
+}
+
+interface Drag {
+  scroller: HTMLElement;
+  offset: number;
+  size: number;
+  index: number;
+}
+
 interface Gesture {
   pointer: number;
   x: number;
   y: number;
   time: number;
-  track: HTMLElement;
-  left: number;
+  track?: HTMLElement;
+  body: HTMLElement | null;
   imageTap: boolean;
-  axis?: 'horizontal' | 'vertical';
+  axis?: Axis;
+  drag?: Drag;
+  canceled?: boolean;
 }
 
 export function Feed({ entries, startId, startImage, wishes, notice, onWish, onClose, onFilter }: {
@@ -76,23 +95,27 @@ export function Feed({ entries, startId, startImage, wishes, notice, onWish, onC
   useEffect(() => {
     const view = viewport.current;
     if (!view) return;
-    let wheel = { time: -Infinity, horizontal: false, amount: 0, moved: false };
+    let wheel: { time: number; x: number; y: number; axis?: Axis; moved: boolean } = { time: -Infinity, x: 0, y: 0, moved: false };
     function onWheel(event: WheelEvent) {
       if (!view || event.ctrlKey || event.metaKey || (!event.deltaX && !event.deltaY)) return;
       if (event.timeStamp - wheel.time > 140) {
-        wheel = { time: event.timeStamp, horizontal: Math.abs(event.deltaX) > Math.abs(event.deltaY), amount: 0, moved: false };
+        wheel = { time: event.timeStamp, x: 0, y: 0, moved: false };
       }
       wheel.time = event.timeStamp;
-      const delta = wheel.horizontal ? event.deltaX : event.deltaY;
-      if (!wheel.horizontal && !wheel.moved && canScrollBody(event.target, delta)) return;
-      event.preventDefault();
-      if (wheel.moved) return;
       const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? view.clientHeight : 1;
-      wheel.amount += delta * unit;
-      if (Math.abs(wheel.amount) < 28) return;
+      wheel.x += event.deltaX * unit;
+      wheel.y += event.deltaY * unit;
+      wheel.axis ??= swipeAxis(wheel.x, wheel.y);
+      if (wheel.axis === 'vertical' && !wheel.moved && canScrollBody(event.target, event.deltaY)) {
+        wheel.x = wheel.y = 0;
+        return;
+      }
+      event.preventDefault();
+      const amount = wheel.axis === 'horizontal' ? wheel.x : wheel.y;
+      if (!wheel.axis || wheel.moved || Math.abs(amount) < 28) return;
       wheel.moved = true;
-      const direction = Math.sign(wheel.amount);
-      if (wheel.horizontal) {
+      const direction = Math.sign(amount);
+      if (wheel.axis === 'horizontal') {
         const track = activeTrack();
         if (track?.clientWidth) movePicture(track, Math.round(track.scrollLeft / track.clientWidth) + direction);
       } else {
@@ -107,7 +130,7 @@ export function Feed({ entries, startId, startImage, wishes, notice, onWish, onC
   useEffect(() => () => window.clearTimeout(tap.current?.timeout), []);
 
   function activeTrack() {
-    return viewport.current?.querySelector<HTMLElement>('[data-active="true"] .feed-pictures');
+    return viewport.current?.querySelector<HTMLElement>('[data-active="true"] .feed-pictures') ?? undefined;
   }
 
   function cancelTap() {
@@ -140,60 +163,90 @@ export function Feed({ entries, startId, startImage, wishes, notice, onWish, onC
   }
 
   function beginGesture(event: PointerEvent<HTMLDivElement>) {
-    if (!event.isPrimary || event.button !== 0) return;
+    if (!event.isPrimary) {
+      if (event.pointerType === 'touch' && gesture.current) {
+        gesture.current.canceled = true;
+        skipClick.current = true;
+        cancelTap();
+      }
+      return;
+    }
+    if (event.button !== 0) return;
     skipClick.current = false;
     const track = activeTrack();
-    if (!track) return;
     gesture.current = {
       pointer: event.pointerId, x: event.clientX, y: event.clientY, time: event.timeStamp,
-      track, left: track.scrollLeft, imageTap: event.target instanceof Node && track.contains(event.target),
+      track, body: event.target instanceof Element ? event.target.closest<HTMLElement>('.feed-body') : null,
+      imageTap: Boolean(track && event.target instanceof Node && track.contains(event.target)),
     };
   }
 
   function drag(event: PointerEvent<HTMLDivElement>) {
     const from = gesture.current;
-    if (!from || from.pointer !== event.pointerId || from.axis === 'vertical') return;
+    if (!from || from.pointer !== event.pointerId || from.canceled) return;
     const dx = event.clientX - from.x;
     const dy = event.clientY - from.y;
-    if (!from.axis) {
-      const x = Math.abs(dx), y = Math.abs(dy);
-      if (Math.max(x, y) < 9 || (Math.max(x, y) < 22 && x < y * 1.25 && y < x * 1.25)) return;
+    if (!skipClick.current && Math.max(Math.abs(dx), Math.abs(dy)) >= 8) {
       cancelTap();
-      from.axis = x > y ? 'horizontal' : 'vertical';
       skipClick.current = true;
-      if (from.axis === 'vertical' || from.track.childElementCount < 2) return;
-      from.left = from.track.scrollLeft;
+    }
+    const axis = from.axis ?? swipeAxis(dx, dy);
+    if (!axis) return;
+    if (!from.axis) {
+      from.axis = axis;
+      const view = event.currentTarget;
+      const scroller = axis === 'horizontal' ? from.track : canScrollBody(from.body, -dy) ? from.body : view;
+      if (!scroller) return;
+      if (scroller === view) view.dataset.dragging = 'true';
+      const offset = axis === 'horizontal' ? scroller.scrollLeft : scroller.scrollTop;
+      const size = scroller === from.body ? 0 : axis === 'horizontal' ? scroller.clientWidth : scroller.clientHeight;
+      from.drag = { scroller, offset, size, index: size ? Math.round(offset / size) : 0 };
       event.currentTarget.setPointerCapture(event.pointerId);
     }
-    from.track.scrollLeft = from.left - dx;
+    const drag = from.drag;
+    if (!drag) return;
+    const offset = drag.offset - (axis === 'horizontal' ? dx : dy);
+    const next = drag.size ? Math.max((drag.index - 1) * drag.size, Math.min((drag.index + 1) * drag.size, offset)) : offset;
+    if (axis === 'horizontal') drag.scroller.scrollLeft = next;
+    else drag.scroller.scrollTop = next;
   }
 
   function finishGesture(event: PointerEvent<HTMLDivElement>, canceled = false) {
     const from = gesture.current;
     if (!from || from.pointer !== event.pointerId) return;
     gesture.current = undefined;
-    if (from.track !== activeTrack() || !from.track.clientWidth) return;
-    const initial = Math.round(from.left / from.track.clientWidth);
+    const dx = event.clientX - from.x;
+    const dy = event.clientY - from.y;
     const elapsed = event.timeStamp - from.time;
-    if (from.axis === 'horizontal') {
-      const distance = event.clientX - from.x;
-      const threshold = Math.min(86, from.track.clientWidth * 0.22);
-      const advance = !canceled && (Math.abs(distance) >= threshold || (elapsed < 260 && Math.abs(distance) >= 28));
-      movePicture(from.track, advance ? initial - Math.sign(distance) : initial);
+    const { axis, drag, track } = from;
+    if (axis && drag) {
+      if (!drag.size) return;
+      const distance = axis === 'horizontal' ? dx : dy;
+      const threshold = Math.min(axis === 'horizontal' ? 86 : 120, drag.size * 0.22);
+      const flick = Math.abs(distance) >= (axis === 'horizontal' ? 36 : 50) && elapsed < 260;
+      const advance = !canceled && !from.canceled && (Math.abs(distance) >= threshold || flick);
+      const next = advance ? drag.index - Math.sign(distance) : drag.index;
+      if (axis === 'horizontal') movePicture(drag.scroller, next);
+      else {
+        jump(next);
+        delete drag.scroller.dataset.dragging;
+      }
       return;
     }
-    if (canceled || from.axis || !from.imageTap || elapsed > 240) return;
-    if (tap.current?.track === from.track) {
+    if (Math.max(Math.abs(dx), Math.abs(dy)) >= 8) skipClick.current = true;
+    if (canceled || from.canceled || skipClick.current || !from.imageTap || elapsed > 240 || !track?.clientWidth || track !== activeTrack()) return;
+    if (tap.current?.track === track) {
       cancelTap();
       like();
       return;
     }
     cancelTap();
-    const box = from.track.getBoundingClientRect();
+    const box = track.getBoundingClientRect();
+    const initial = Math.round(track.scrollLeft / track.clientWidth);
     const direction = event.clientX - box.left < box.width / 2 ? -1 : 1;
-    tap.current = { track: from.track, timeout: window.setTimeout(() => {
+    tap.current = { track, timeout: window.setTimeout(() => {
       tap.current = undefined;
-      if (from.track === activeTrack()) movePicture(from.track, initial + direction);
+      if (track === activeTrack()) movePicture(track, initial + direction);
     }, 225) };
   }
 

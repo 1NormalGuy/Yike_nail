@@ -299,8 +299,10 @@ button.pill:hover { border-color: var(--border-mist); color: var(--ink-primary);
 .feed-viewport {
   width: min(100%, 600px); height: 100%; margin-inline: auto; overflow: hidden auto;
   scroll-snap-type: y mandatory; overscroll-behavior-y: contain; scrollbar-width: none;
-  touch-action: pan-y; overflow-anchor: none;
+  overflow-anchor: none;
 }
+.feed-viewport, .feed-pictures, .feed-body { touch-action: none; touch-action: pinch-zoom; }
+.feed-viewport[data-dragging] { scroll-snap-type: none; }
 .feed-viewport:not([data-ready]) { visibility: hidden; }
 .feed-viewport:focus-visible { outline: 1px solid rgb(250 244 238 / 35%); outline-offset: -1px; }
 .feed-slot { height: 100%; scroll-snap-align: start; scroll-snap-stop: always; }
@@ -312,7 +314,7 @@ button.pill:hover { border-color: var(--border-mist); color: var(--ink-primary);
 .feed-media { min-width: 0; min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: 7px; }
 .feed-frame { position: relative; overflow: clip; border-radius: var(--radius-lg); background: #251b18; }
 .feed-pictures {
-  position: absolute; inset: 0; display: flex; overflow: hidden; touch-action: pan-y;
+  position: absolute; inset: 0; display: flex; overflow: hidden;
   user-select: none; -webkit-touch-callout: none;
 }
 .feed-image { flex: 0 0 100%; min-width: 0; height: 100%; }
@@ -349,7 +351,7 @@ button.pill:hover { border-color: var(--border-mist); color: var(--ink-primary);
   font-size: 12px; color: var(--stage-ink); overflow-wrap: anywhere;
 }
 .feed-expand { min-height: 44px; color: var(--stage-muted); font-size: 13px; margin-inline-start: auto; }
-.feed-body { max-height: min(30dvh, 284px); overflow-y: auto; touch-action: pan-y; scrollbar-width: thin; padding-block: 4px; }
+.feed-body { max-height: min(30dvh, 284px); overflow-y: auto; scrollbar-width: thin; padding-block: 4px; }
 .feed-end { display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 12px; padding: 24px; text-align: center; }
 .feed-end .button:not(.primary) { background: var(--stage-glass); color: var(--stage-ink); border-color: rgb(250 244 238 / 22%); }
 .feed-end h2 { margin-bottom: 8px; font-size: 20px; }
