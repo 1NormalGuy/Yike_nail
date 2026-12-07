@@ -16,6 +16,7 @@ const CARD_GAP = 6;
 const TAP_SLOP = 12;
 const AXIS_LOCK_DISTANCE = 28;
 const AXIS_DOMINANCE = 1.55;
+const SWIPE_EDGE = 20;
 const WHEEL_IDLE_MS = 140;
 const WHEEL_THRESHOLD = 28;
 const LOOKAHEAD = 4;
@@ -343,8 +344,28 @@ export function Feed({ items, vision, catalogReady, entryCard, entryAhead, entry
     const surface = feedHome.current;
     if (!surface) return;
     const onWheel = (event: WheelEvent) => handleWheel(event);
+    let touchOrigin: Touch | undefined;
+    function startTouch(event: TouchEvent) {
+      touchOrigin = event.touches.length === 1 ? event.touches[0] : undefined;
+    }
+    function preventPagePan(event: TouchEvent) {
+      const touch = event.touches[0];
+      if (!event.cancelable || event.touches.length !== 1 || !touchOrigin || touch.identifier !== touchOrigin.identifier) return;
+      if (event.target instanceof Element && event.target.closest('dialog')) return;
+      const dx = Math.abs(touch.clientX - touchOrigin.clientX);
+      const dy = Math.abs(touch.clientY - touchOrigin.clientY);
+      const atEdge = touchOrigin.clientX < SWIPE_EDGE || touchOrigin.clientX > window.innerWidth - SWIPE_EDGE;
+      // Safari can still pull to refresh from outside the gesture stage.
+      if (Math.max(dx, dy) >= 4 && (!atEdge || dy > dx)) event.preventDefault();
+    }
     surface.addEventListener('wheel', onWheel, { passive: false });
-    return () => surface.removeEventListener('wheel', onWheel);
+    surface.addEventListener('touchstart', startTouch, { passive: true });
+    surface.addEventListener('touchmove', preventPagePan, { passive: false });
+    return () => {
+      surface.removeEventListener('wheel', onWheel);
+      surface.removeEventListener('touchstart', startTouch);
+      surface.removeEventListener('touchmove', preventPagePan);
+    };
   }, []);
 
   function rate(action: RatedAction) {
@@ -359,11 +380,12 @@ export function Feed({ items, vision, catalogReady, entryCard, entryAhead, entry
     step(1, { direction: action === 'like' ? 1 : -1, message });
   }
 
-  function begin(event: PointerEvent<HTMLButtonElement>) {
-    if (event.button !== 0 || !event.isPrimary || animating.current) return;
+  function begin(event: PointerEvent<HTMLElement>) {
+    if (!current || event.button !== 0 || !event.isPrimary || animating.current) return;
     suppressClick.current = false;
-    if (event.clientX < 20 || event.clientX > window.innerWidth - 20) return;
-    const bounds = event.currentTarget.getBoundingClientRect();
+    if (event.clientX < SWIPE_EDGE || event.clientX > window.innerWidth - SWIPE_EDGE) return;
+    const bounds = event.currentTarget.querySelector('.swipe-card[data-position="0"] .swipe-picture')?.getBoundingClientRect()
+      ?? event.currentTarget.getBoundingClientRect();
     gesture.current = {
       pointer: event.pointerId, x: event.clientX, y: event.clientY, time: performance.now(),
       horizontalThreshold: Math.min(96, 0.24 * bounds.width),
@@ -371,7 +393,7 @@ export function Feed({ items, vision, catalogReady, entryCard, entryAhead, entry
     };
   }
 
-  function move(event: PointerEvent<HTMLButtonElement>) {
+  function move(event: PointerEvent<HTMLElement>) {
     const active = gesture.current;
     if (!active || active.pointer !== event.pointerId) return;
     const dx = event.clientX - active.x, dy = event.clientY - active.y;
@@ -387,7 +409,7 @@ export function Feed({ items, vision, catalogReady, entryCard, entryAhead, entry
     setMotion({ phase: 'drag', axis: active.axis, delta: atEdge ? clamp(delta * 0.22, -30, 30) : delta });
   }
 
-  function end(event: PointerEvent<HTMLButtonElement>, cancelled = false) {
+  function end(event: PointerEvent<HTMLElement>, cancelled = false) {
     const active = gesture.current;
     if (!active || active.pointer !== event.pointerId) return;
     gesture.current = undefined;
@@ -462,7 +484,19 @@ export function Feed({ items, vision, catalogReady, entryCard, entryAhead, entry
       </div>
     </header>
 
-    <main className="swipe-stage" aria-label="随心选" data-current-index={queue.currentIndex} data-catalog-ready={catalogReady}>
+    <main className="swipe-stage" aria-label="随心选" data-current-index={queue.currentIndex} data-catalog-ready={catalogReady}
+      onPointerDown={begin} onPointerMove={move} onPointerUp={end}
+      onPointerCancel={event => end(event, true)}
+      onLostPointerCapture={event => { if (event.target === event.currentTarget) end(event, true); }}
+      onPointerLeave={event => { if (!gesture.current?.axis && event.pointerType === 'mouse') end(event, true); }}
+      onDragStart={event => event.preventDefault()}
+      onClickCapture={event => {
+        if (event.detail && suppressClick.current) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+        suppressClick.current = false;
+      }}>
       {current ? <>
         <div className="swipe-stack" data-sliding={Boolean(animation) || undefined}
           onTransitionEnd={event => {
@@ -477,15 +511,7 @@ export function Feed({ items, vision, catalogReady, entryCard, entryAhead, entry
             return <FeedCard key={key} card={card} position={position} vocab={vision?.vocab} rating={ratingFor(feedback, key)}
               stamp={position === 0 ? stamp : undefined} style={cardStyle(position)}
               dragging={Boolean(drag)} onOpen={open} catalogReady={catalogReady} loadPhoto={firstPhotoReady}
-              onPhotoSettled={position === 0 && !firstPhotoReady ? markFirstPhotoReady : undefined}
-              surface={position === 0 ? {
-                onPointerDown: begin, onPointerMove: move, onPointerUp: end,
-                onPointerCancel: event => end(event, true),
-                onLostPointerCapture: event => { if (event.target === event.currentTarget) end(event, true); },
-                onPointerLeave: event => { if (!gesture.current?.axis && event.pointerType === 'mouse') end(event, true); },
-                onDragStart: event => event.preventDefault(),
-                onClick: event => { if (!event.detail || !suppressClick.current) open(); suppressClick.current = false; },
-              } : undefined} />;
+              onPhotoSettled={position === 0 && !firstPhotoReady ? markFirstPhotoReady : undefined} />;
           })}
           {edgeMessage && <p className="swipe-edge-message">{edgeMessage}</p>}
         </div>

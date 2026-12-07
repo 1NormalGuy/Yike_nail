@@ -1,14 +1,14 @@
-import type { CSSProperties, HTMLAttributes } from 'react';
+import type { CSSProperties } from 'react';
 import { Heart, Images, X } from 'lucide-react';
 import { imageId } from './data';
 import { VISION_VOCAB, type ClusterCard, type RatedAction, type VisionVocab } from './recommend';
 import type { CardRating } from './swipe';
 import { Photo, SourceLink } from './ui';
 
-export function FeedCard({ card, position, rating, vocab = VISION_VOCAB, style, dragging, stamp, surface, onOpen,
+export function FeedCard({ card, position, rating, vocab = VISION_VOCAB, style, dragging, stamp, onOpen,
   catalogReady, loadPhoto, onPhotoSettled }: {
   card: ClusterCard; position: -1 | 0 | 1; rating: CardRating; vocab?: VisionVocab; style?: CSSProperties; dragging?: boolean;
-  stamp?: { action: RatedAction; cancel: boolean; opacity: number }; surface?: HTMLAttributes<HTMLButtonElement>; onOpen?: () => void;
+  stamp?: { action: RatedAction; cancel: boolean; opacity: number }; onOpen?: () => void;
   catalogReady: boolean; loadPhoto: boolean; onPhotoSettled?: () => void;
 }) {
   const { nail, vision } = card;
@@ -23,7 +23,7 @@ export function FeedCard({ card, position, rating, vocab = VISION_VOCAB, style, 
     style={style} aria-hidden={!active || undefined}>
     <div className="swipe-media">
       <button type="button" className="swipe-picture" aria-label={`查看原帖，${nail.title}`}
-        disabled={!active} tabIndex={active ? undefined : -1} {...surface}>
+        disabled={!active} tabIndex={active ? undefined : -1} onClick={onOpen}>
         {(active || loadPhoto) && <Photo key={card.image.src} image={card.image} alt={active ? nail.title : ''}
           eager predecode priority={position >= 0 ? 'high' : 'low'} onSettled={onPhotoSettled} />}
       </button>

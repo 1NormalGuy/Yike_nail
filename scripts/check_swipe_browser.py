@@ -130,8 +130,8 @@ def desktop(browser, url, screenshots, errors):
 def touch_drag(context, page):
     cdp = context.new_cdp_session(page)
 
-    def swipe(dx, dy, edge=False, cancel=False, *, lead=(0, 0)):
-        box = page.locator(TOP + " .swipe-picture").bounding_box()
+    def swipe(dx, dy, edge=False, cancel=False, *, lead=(0, 0), origin=TOP + " .swipe-picture"):
+        box = page.locator(origin).bounding_box()
         x = 12 if edge else box["x"] + box["width"] / 2
         y = box["y"] + box["height"] * 0.45
         cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": x, "y": y}]})
@@ -146,6 +146,45 @@ def touch_drag(context, page):
         settle(page)
 
     return swipe
+
+
+def feed_viewport(browser, url, errors):
+    context = browser.new_context(viewport={"width": 402, "height": 874}, has_touch=True, is_mobile=True)
+    page = context.new_page()
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    open_feed(page, url, None, "feed viewport")
+    swipe = touch_drag(context, page)
+    first, second = current(page), current(page, NEXT)
+    feedback = page.evaluate(FEEDBACK)
+    page.evaluate("""() => {
+        window.feedTouchMoves = [];
+        document.addEventListener('touchmove', event => {
+            if (event.cancelable) window.feedTouchMoves.push(event.defaultPrevented);
+        }, { passive: true });
+    }""")
+    swipe(0, -145, origin=TOP + " .swipe-caption")
+    expect_rating(page, second, "neutral", "未评价")
+    swipe(0, 145)
+    expect_rating(page, first, "neutral", "未评价")
+
+    page.evaluate("window.feedTouchMoves = []")
+    swipe(0, 175, origin=".feed-topbar .brand")
+    expect_rating(page, first, "neutral", "未评价")
+    assert page.evaluate("window.feedTouchMoves.includes(true)")
+    assert page.evaluate("getComputedStyle(document.documentElement).overscrollBehaviorY") == "none"
+    assert page.evaluate("window.scrollY") == 0
+    assert page.evaluate(FEEDBACK) == feedback
+
+    page.locator(TOP + " .swipe-picture").click()
+    expect(page.locator("dialog[open].detail-dialog")).to_be_visible()
+    page.evaluate("window.feedTouchMoves = []")
+    swipe(0, -110, origin=".detail-dialog .detail-carousel")
+    assert not page.evaluate("window.feedTouchMoves.includes(true)")
+    page.get_by_role("button", name="关闭", exact=True).click()
+    page.get_by_role("button", name="细心挑", exact=True).click()
+    expect(page.locator(".masonry")).to_be_visible()
+    assert page.evaluate("getComputedStyle(document.documentElement).overscrollBehaviorY") == "auto"
+    context.close()
 
 
 def record_swipe_transition(page):
@@ -378,6 +417,7 @@ def main():
             errors = []
             desktop(browser, args.url, args.screenshots, errors)
             touch(browser, args.url, args.screenshots, errors)
+            feed_viewport(browser, args.url, errors)
             last_card(browser, args.url, errors)
             startup(browser, args.url, errors)
             assert not errors, errors
