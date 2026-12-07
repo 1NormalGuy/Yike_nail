@@ -9,8 +9,8 @@ export function Brand({ studio = false, href = './' }: { studio?: boolean; href?
   </a>;
 }
 
-export function BrowseHeader({ children, wishCount, wishActive, wishPulse = 0, onWish, scrolled }: {
-  children: ReactNode; wishCount: number; wishActive?: boolean; wishPulse?: number; onWish: () => void; scrolled?: boolean;
+export function BrowseHeader({ children, below, wishCount, wishActive, wishPulse = 0, onWish, scrolled }: {
+  children: ReactNode; below?: ReactNode; wishCount: number; wishActive?: boolean; wishPulse?: number; onWish: () => void; scrolled?: boolean;
 }) {
   const [press, setPress] = useState(0);
   return <header className="site-header" data-scrolled={scrolled || undefined}>
@@ -28,6 +28,7 @@ export function BrowseHeader({ children, wishCount, wishActive, wishPulse = 0, o
         <PanelsTopLeft size={19} />
       </a>}
     </div>
+    {below}
   </header>;
 }
 

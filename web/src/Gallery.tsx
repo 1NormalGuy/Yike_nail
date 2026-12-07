@@ -1,7 +1,8 @@
 import { memo, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type Ref } from 'react';
-import { Images, Play, Search, SlidersHorizontal, X } from 'lucide-react';
+import { flushSync } from 'react-dom';
+import { ChevronUp, Images, Play, Search, SlidersHorizontal, X } from 'lucide-react';
 import {
-  dimensions, emptyFilters, emptyTaxonomy, imageId, matchesNail, toggleValue, wishedByStudio, wishKey, wordCount,
+  dimensions, emptyFilters, emptyTaxonomy, imageId, matchesNail, wishedByStudio, wishKey,
   type Catalog, type Dimension, type Filters, type Library, type Nail, type NailImage, type Taxonomy,
 } from './data';
 import type { VisionIndex } from './recommend';
@@ -13,6 +14,7 @@ const PAGE_SIZE = 30;
 export interface GalleryListState {
   scroll: number;
   limit: number;
+  searchOpen?: boolean;
 }
 
 export interface GalleryHandle {
@@ -146,8 +148,11 @@ export const Gallery = memo(function Gallery({ data, vision, error, onRetry, fil
   onScopeChange: (wish: boolean) => void; onShuffle: (first: string, wish: boolean) => void;
 }) {
   const [filterOpen, setFilterOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(list?.searchOpen ?? false);
   const [limit, setLimit] = useState(list?.limit ?? PAGE_SIZE);
   const [scrolled, setScrolled] = useState(() => window.scrollY > 8);
+  const searchToggle = useRef<HTMLButtonElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
   const sentinel = useRef<HTMLDivElement>(null);
   const restoreScroll = useRef(list?.scroll ?? 0);
   const restored = useRef(false);
@@ -185,7 +190,7 @@ export const Gallery = memo(function Gallery({ data, vision, error, onRetry, fil
   const firstCard = cards[0]?.key;
 
   useImperativeHandle(galleryRef, () => ({
-    snapshot: () => ({ scroll: window.scrollY, limit }),
+    snapshot: () => ({ scroll: window.scrollY, limit, searchOpen }),
     shuffle: () => {
       if (!firstCard || cards.length < 2) return false;
       setLimit(PAGE_SIZE);
@@ -193,7 +198,7 @@ export const Gallery = memo(function Gallery({ data, vision, error, onRetry, fil
       onShuffle(firstCard, filters.wish);
       return true;
     },
-  }), [limit, firstCard, cards.length, filters.wish, onShuffle]);
+  }), [limit, searchOpen, firstCard, cards.length, filters.wish, onShuffle]);
   useEffect(() => {
     if (!firstCard) return;
     try {
@@ -219,49 +224,67 @@ export const Gallery = memo(function Gallery({ data, vision, error, onRetry, fil
     window.scrollTo({ top: 0, behavior: 'instant' });
   }
 
-  function changeTag(key: Dimension, tag: string) {
-    const values = filters.taxonomy[key];
-    const next = toggleValue(values, tag);
-    apply({ ...filters, taxonomy: { ...filters.taxonomy, [key]: next } });
+  function closeSearch() {
+    searchToggle.current?.focus({ preventScroll: true });
+    setSearchOpen(false);
   }
 
-  const selected = dimensions.flatMap(key => filters.taxonomy[key].map(tag => ({ key, tag })));
-  const filterCount = selected.length;
+  function toggleSearch() {
+    if (searchOpen) {
+      closeSearch();
+      return;
+    }
+    // Focus during the tap so iOS opens the keyboard with the search field.
+    flushSync(() => setSearchOpen(true));
+    searchInput.current?.focus({ preventScroll: true });
+  }
+
+  const filterCount = dimensions.reduce((count, key) => count + filters.taxonomy[key].length, 0);
   const hasFilters = filterCount > 0 || Boolean(filters.q);
-  const unit = filters.wish ? '张图片' : '款美甲';
   const clearFilters = () => apply({ ...emptyFilters(), wish: filters.wish });
+  const searchPanel = <div className="gallery-search" id="gallery-search" data-open={searchOpen || undefined}
+    inert={!searchOpen} aria-hidden={!searchOpen}>
+    <div className="gallery-search-clip">
+      <form className="gallery-search-form" role="search" onSubmit={event => { event.preventDefault(); closeSearch(); }}
+        onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); closeSearch(); } }}>
+        <div className="search-box">
+          <Search size={17} aria-hidden="true" />
+          <input ref={searchInput} value={filters.q} type="search" enterKeyHint="search"
+            placeholder={filters.wish ? '搜索想做' : '搜索美甲'} aria-label={filters.wish ? '搜索想做的图片' : '搜索款式、笔记或标签'}
+            onChange={event => apply({ ...filters, q: event.target.value })} />
+          {filters.q && <button type="button" className="icon-button search-clear" aria-label="清空搜索"
+            onClick={() => { apply({ ...filters, q: '' }); searchInput.current?.focus({ preventScroll: true }); }}>
+            <X size={15} aria-hidden="true" />
+          </button>}
+        </div>
+        <button type="button" className="icon-button gallery-tool" aria-label="收起搜索" title="收起搜索" onClick={closeSearch}>
+          <ChevronUp size={19} aria-hidden="true" />
+        </button>
+      </form>
+    </div>
+  </div>;
 
   return <>
     <a className="skip-link" href="#gallery-content">跳到美甲列表</a>
-    <BrowseHeader scrolled={scrolled} wishCount={wishes.size} wishActive={filters.wish} onWish={() => onScopeChange(!filters.wish)}>
-      <label className="search-box"><Search size={16} aria-hidden="true" /><input value={filters.q} type="search"
-        placeholder={filters.wish ? '搜索想做' : '搜索美甲'} aria-label={filters.wish ? '搜索想做的图片' : '搜索款式、笔记或标签'}
-        onChange={event => apply({ ...filters, q: event.target.value })} /></label>
+    <BrowseHeader scrolled={scrolled} below={searchPanel} wishCount={wishes.size} wishActive={filters.wish}
+      onWish={() => onScopeChange(!filters.wish)}>
+      <button ref={searchToggle} type="button" className="icon-button gallery-tool" aria-label="搜索" title="搜索"
+        aria-controls="gallery-search" aria-expanded={searchOpen} aria-description={filters.q ? `当前关键字 ${filters.q}` : undefined}
+        data-active={searchOpen || Boolean(filters.q) || undefined}
+        onClick={toggleSearch}>
+        <Search size={20} aria-hidden="true" />
+      </button>
+      <button type="button" className="icon-button gallery-tool" aria-label="筛选" title="筛选"
+        aria-description={filterCount ? `已选 ${filterCount} 项` : undefined} data-active={filterCount > 0 || undefined}
+        aria-expanded={filterOpen} aria-haspopup="dialog" disabled={!data}
+        onClick={event => { event.currentTarget.focus({ preventScroll: true }); setFilterOpen(true); }}>
+        <SlidersHorizontal size={20} aria-hidden="true" />
+      </button>
     </BrowseHeader>
 
-    <main id="gallery-content" className="gallery-shell">
-      <div className="gallery-heading">
-        <h1>{filters.wish ? '想做' : '美甲灵感库'}</h1>
-        {data && <span className="gallery-count" role="status"><span className="mono">{wordCount(cards.length)}</span> {unit}</span>}
-      </div>
-
+    <main id="gallery-content" className="gallery-shell" aria-label={filters.wish ? '想做' : '细心挑'}>
       {data && <>
-        <section className="filters" aria-label="筛选美甲">
-          <div className="filter-main">
-            <button type="button" className="button more-filters" aria-expanded={filterOpen} aria-haspopup="dialog"
-              aria-label={filterCount ? `筛选，已选 ${filterCount} 项` : '筛选'} onClick={() => setFilterOpen(true)}>
-              <SlidersHorizontal size={16} /> <span>筛选{filterCount ? ` · ${filterCount}` : ''}</span>
-            </button>
-            {hasFilters && <div className="selected-filters">
-              {selected.map(({ key, tag }) => <button type="button" key={`${key}-${tag}`} className="pill active-pill"
-                aria-label={`移除 ${tag}`} onClick={() => changeTag(key, tag)}>{tag}<X size={14} /></button>)}
-              {filters.q && <button type="button" className="pill active-pill query-pill" aria-label="清空搜索"
-                onClick={() => apply({ ...filters, q: '' })}><span>{filters.q}</span><X size={14} /></button>}
-              <button type="button" className="text-button" onClick={clearFilters}>清空</button>
-            </div>}
-          </div>
-        </section>
-
+        <span className="sr-only" role="status">{hasFilters && `找到 ${cards.length} 项结果`}</span>
         {cards.length > 0 ? <>
           <div className="masonry" aria-label="美甲款式">
             {cards.slice(0, limit).map(({ nail, image, key }, index) => <NailCard key={key}
