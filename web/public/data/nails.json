@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-06T16:50:35.680202+00:00",
+  "updatedAt": "2026-12-07T02:10:37.597627+00:00",
   "items": [
     {
       "xhsNoteId": "6a9cdeb9000000002503696c",
@@ -2846,49 +2846,41 @@
         {
           "width": 1080,
           "height": 1440,
-          "dominantColor": "#DABBC3",
-          "imageId": "e4ed1866654524854712b88d-01",
-          "src": "media/nails/nail_69645311000000000a0310e4/01.webp",
-          "wishlisted": false
-        },
-        {
-          "width": 1080,
-          "height": 1440,
           "dominantColor": "#7E807B",
+          "src": "media/nails/nail_69645311000000000a0310e4/01.webp",
           "imageId": "ffe0db8532367fd6aa4d4a48-02",
-          "src": "media/nails/nail_69645311000000000a0310e4/02.webp",
           "wishlisted": false
         },
         {
           "width": 1080,
           "height": 1440,
           "dominantColor": "#99877E",
+          "src": "media/nails/nail_69645311000000000a0310e4/02.webp",
           "imageId": "8a1957b834f8ebf1f773cf68-03",
-          "src": "media/nails/nail_69645311000000000a0310e4/03.webp",
           "wishlisted": false
         },
         {
           "width": 1080,
           "height": 1440,
           "dominantColor": "#282C39",
+          "src": "media/nails/nail_69645311000000000a0310e4/03.webp",
           "imageId": "1e97a319cc3909d15c69581d-04",
-          "src": "media/nails/nail_69645311000000000a0310e4/04.webp",
           "wishlisted": false
         },
         {
           "width": 1080,
           "height": 1440,
           "dominantColor": "#7A7468",
+          "src": "media/nails/nail_69645311000000000a0310e4/04.webp",
           "imageId": "9e44ea598fac263aa7380e8c-05",
-          "src": "media/nails/nail_69645311000000000a0310e4/05.webp",
           "wishlisted": false
         },
         {
           "width": 1080,
           "height": 1440,
           "dominantColor": "#BF825F",
+          "src": "media/nails/nail_69645311000000000a0310e4/05.webp",
           "imageId": "8454d97cc235ff3982e665e5-06",
-          "src": "media/nails/nail_69645311000000000a0310e4/06.webp",
           "wishlisted": false
         }
       ],
@@ -2907,7 +2899,7 @@
         "moods": []
       },
       "createdAt": "2026-12-06T16:33:40.023493+00:00",
-      "updatedAt": "2026-12-06T16:33:40.023493+00:00"
+      "updatedAt": "2026-12-07T02:10:29.897769+00:00"
     },
     {
       "xhsNoteId": "6a5b41fe000000000100cd1e",
@@ -3226,55 +3218,6 @@
       },
       "createdAt": "2026-12-06T16:32:52.491005+00:00",
       "updatedAt": "2026-12-06T16:32:52.491005+00:00"
-    },
-    {
-      "xhsNoteId": "6a9a9f000000000026017a43",
-      "sourceUrl": "https://www.xiaohongshu.com/explore/6a9a9f000000000026017a43?xsec_token=ABoTSKtvfXVgESoC8VxOlhp4te-2xVKcGLoDBA3nLpcHQ%3D&xsec_source=pc_search",
-      "sourceType": "image",
-      "title": "小黄手去做了一个香芋紫美甲",
-      "noteText": "效果不错，没有翻车#紫色美甲[话题]# #纯色美甲[话题]# #黄黑皮[话题]# #短甲[话题]#",
-      "authorName": "柿子",
-      "customTags": [
-        "紫色美甲",
-        "纯色美甲",
-        "黄黑皮",
-        "短甲"
-      ],
-      "id": "nail_6a9a9f000000000026017a43",
-      "images": [
-        {
-          "width": 1080,
-          "height": 1440,
-          "dominantColor": "#835F42",
-          "imageId": "43626a0092df98e455d12ede-01",
-          "src": "media/nails/nail_6a9a9f000000000026017a43/01.webp",
-          "wishlisted": false
-        },
-        {
-          "width": 1080,
-          "height": 1440,
-          "dominantColor": "#6C6962",
-          "imageId": "27dedd8a2835a5e1282cddbd-02",
-          "src": "media/nails/nail_6a9a9f000000000026017a43/02.webp",
-          "wishlisted": false
-        }
-      ],
-      "palette": [
-        "#835F42",
-        "#B4B5B2",
-        "#C9C9C5"
-      ],
-      "taxonomy": {
-        "styles": [
-          "极简纯色"
-        ],
-        "shapes": [
-          "短圆甲"
-        ],
-        "moods": []
-      },
-      "createdAt": "2026-12-06T16:32:41.830750+00:00",
-      "updatedAt": "2026-12-06T16:32:41.830750+00:00"
     },
     {
       "xhsNoteId": "6adb403d000000002a01f25e",
