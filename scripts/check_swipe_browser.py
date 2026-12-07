@@ -168,8 +168,11 @@ def feed_viewport(browser, url, errors):
     page.on("pageerror", lambda error: errors.append(str(error)))
     open_feed(page, url, None, "feed viewport")
     expect_shared_chrome(page)
-    expect(page.locator(".feed-header")).to_have_css("background-color", "rgb(251, 246, 241)")
+    header = page.locator(".site-header")
+    expect(header).to_have_css("background-color", "rgb(251, 246, 241)")
     page.locator(".brand-avatar").evaluate("image => image.decode()")
+    header_parts = (".site-header", ".brand-avatar", ".brand > span", ".header-wish")
+    feed_geometry = [page.locator(selector).bounding_box() for selector in header_parts]
     page.evaluate("""() => {
         window.initialDock = document.querySelector('.mode-dock');
         window.dockMoved = false;
@@ -192,7 +195,7 @@ def feed_viewport(browser, url, errors):
     expect_rating(page, first, "neutral")
 
     page.evaluate("window.feedTouchMoves = []")
-    swipe(0, 175, origin=".feed-topbar .brand")
+    swipe(0, 175, origin=".site-header .brand")
     expect_rating(page, first, "neutral")
     assert page.evaluate("window.feedTouchMoves.includes(true)")
     assert page.evaluate("getComputedStyle(document.documentElement).overscrollBehaviorY") == "none"
@@ -241,16 +244,16 @@ def feed_viewport(browser, url, errors):
     }""")
     badge = page.locator(".header-wish .wish-count")
     expect(badge).to_have_text("16")
-    feed_header = page.locator(".feed-topbar").bounding_box()
+    feed_header = header.bounding_box()
     assert feed_header["y"] + feed_header["height"] <= 56, feed_header
     assert badge.bounding_box()["y"] >= page.locator(".header-wish").bounding_box()["y"]
 
     page.get_by_role("button", name="细心挑", exact=True).click()
     expect(page.locator(".masonry")).to_be_visible()
     expect_shared_chrome(page)
-    expect(page.locator(".site-header")).to_have_css("background-color", "rgb(251, 246, 241)")
+    expect(header).to_have_css("background-color", "rgb(251, 246, 241)")
     expect(badge).to_have_text("16")
-    assert page.locator(".site-header").bounding_box()["height"] <= 57
+    assert [page.locator(selector).bounding_box() for selector in header_parts] == feed_geometry
     assert badge.bounding_box()["y"] >= page.locator(".header-wish").bounding_box()["y"]
     assert page.evaluate("window.initialDock === document.querySelector('.mode-dock')")
     page.wait_for_function("window.dockMoved")

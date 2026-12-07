@@ -1,11 +1,11 @@
 import { memo, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type Ref } from 'react';
-import { Images, PanelsTopLeft, Play, Search, SlidersHorizontal, X } from 'lucide-react';
+import { Images, Play, Search, SlidersHorizontal, X } from 'lucide-react';
 import {
   dimensions, emptyFilters, emptyTaxonomy, imageId, matchesNail, toggleValue, wishedByStudio, wishKey, wordCount,
   type Catalog, type Dimension, type Filters, type Library, type Nail, type NailImage, type Taxonomy,
 } from './data';
 import type { VisionIndex } from './recommend';
-import { Brand, CloseButton, Dialog, EmptyArt, HeaderWish, Palette, Photo, SourceLink, TagOptions, WishButton } from './ui';
+import { BrowseHeader, CloseButton, Dialog, EmptyArt, Palette, Photo, SourceLink, TagOptions, WishButton } from './ui';
 
 const FIRST_CARD_KEY = 'yike-gallery-first-card';
 const PAGE_SIZE = 30;
@@ -233,21 +233,11 @@ export const Gallery = memo(function Gallery({ data, vision, error, onRetry, fil
 
   return <>
     <a className="skip-link" href="#gallery-content">跳到美甲列表</a>
-    <header className="site-header" data-scrolled={scrolled || undefined}>
-      <div className="header-inner">
-        <div className="brand-group"><Brand />
-          {data && !filters.wish && <span className="header-count mono">{wordCount(data.library.items.length)} 款收录</span>}
-        </div>
-        <div className="header-actions">
-          <label className="search-box"><Search size={17} /><input value={filters.q} type="search"
-            placeholder={filters.wish ? '搜索想做' : '搜索美甲'} aria-label={filters.wish ? '搜索想做的图片' : '搜索款式、笔记或标签'}
-            onChange={event => apply({ ...filters, q: event.target.value })} /></label>
-          <HeaderWish count={wishes.size} active={filters.wish} onClick={() => onScopeChange(!filters.wish)} />
-          {__STUDIO__ && <a className="icon-button studio-entry" href="?studio=collect" aria-label="进入管理台"
-            title="进入管理台"><PanelsTopLeft size={19} /></a>}
-        </div>
-      </div>
-    </header>
+    <BrowseHeader scrolled={scrolled} wishCount={wishes.size} wishActive={filters.wish} onWish={() => onScopeChange(!filters.wish)}>
+      <label className="search-box"><Search size={16} aria-hidden="true" /><input value={filters.q} type="search"
+        placeholder={filters.wish ? '搜索想做' : '搜索美甲'} aria-label={filters.wish ? '搜索想做的图片' : '搜索款式、笔记或标签'}
+        onChange={event => apply({ ...filters, q: event.target.value })} /></label>
+    </BrowseHeader>
 
     <main id="gallery-content" className="gallery-shell">
       <div className="gallery-heading">

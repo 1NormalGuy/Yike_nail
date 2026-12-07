@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { Check, ChevronLeft, ChevronRight, ExternalLink, Heart, ImageOff, LayoutGrid, RotateCw, Sparkles, X } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, ExternalLink, Heart, ImageOff, LayoutGrid, PanelsTopLeft, RotateCw, Sparkles, X } from 'lucide-react';
 import { asset, dimensions, photoAsset, toggleValue, type Catalog, type Dimension, type NailImage, type Taxonomy } from './data';
 
 export function Brand({ studio = false, href = './' }: { studio?: boolean; href?: string }) {
@@ -9,11 +9,33 @@ export function Brand({ studio = false, href = './' }: { studio?: boolean; href?
   </a>;
 }
 
+export function BrowseHeader({ children, wishCount, wishActive, wishPulse = 0, onWish, scrolled }: {
+  children: ReactNode; wishCount: number; wishActive?: boolean; wishPulse?: number; onWish: () => void; scrolled?: boolean;
+}) {
+  const [press, setPress] = useState(0);
+  return <header className="site-header" data-scrolled={scrolled || undefined}>
+    <div className="header-inner">
+      <Brand />
+      <div className="header-tool">{children}</div>
+      <button type="button" className="icon-button header-wish" aria-label="想做" aria-pressed={wishActive}
+        aria-description={wishCount ? `已收藏 ${wishCount} 张` : undefined} title="想做"
+        onClick={() => { setPress(value => value + 1); onWish(); }}>
+        <Heart key={press + wishPulse} className={press || wishPulse ? 'wish-pop' : undefined} size={21}
+          fill={wishActive ? 'currentColor' : 'none'} aria-hidden="true" />
+        {wishCount > 0 && <span className="wish-count" aria-hidden="true">{wishCount}</span>}
+      </button>
+      {__STUDIO__ && <a className="icon-button studio-entry" href="?studio=collect" aria-label="进入管理台" title="进入管理台">
+        <PanelsTopLeft size={19} />
+      </a>}
+    </div>
+  </header>;
+}
+
 export function ModeDock({ playing, onChange, onShuffle }: {
   playing: boolean; onChange: (playing: boolean) => void; onShuffle: () => boolean;
 }) {
   const [spin, setSpin] = useState(0);
-  return <div className={`browse-dock${playing ? ' is-dark' : ''}`}>
+  return <div className={`browse-dock${playing ? ' is-feed' : ''}`}>
     <nav className="mode-dock" style={{ '--dock-index': playing ? 0 : 1 } as CSSProperties} aria-label="浏览方式">
       <span className="mode-dock-thumb" aria-hidden="true" />
       <button type="button" aria-pressed={playing} onClick={() => { if (!playing) onChange(true); }}>
@@ -99,21 +121,6 @@ export function WishButton({ wished, locked = false, onClick, className = '', la
     aria-label={name} title={name} onClick={() => { setPress(value => value + 1); onClick(); }}>
     <Heart key={press} className={press ? 'wish-pop' : undefined} size={18} fill={wished ? 'currentColor' : 'none'} />
     {label && <span>{wished ? '已想做' : '想做'}</span>}
-  </button>;
-}
-
-export function HeaderWish({ count, onClick, active, pulse = 0 }: {
-  count: number; onClick: () => void; active?: boolean; pulse?: number;
-}) {
-  const [press, setPress] = useState(0);
-  const iconOnly = active === undefined;
-  return <button type="button" className={`header-wish ${iconOnly ? 'icon-button' : 'button wish-filter'}`}
-    aria-label="想做" aria-pressed={active} aria-description={count ? `已收藏 ${count} 张` : undefined} title="想做"
-    onClick={() => { setPress(value => value + 1); onClick(); }}>
-    <Heart key={press + pulse} className={press || pulse ? 'wish-pop' : undefined} size={iconOnly ? 20 : 17}
-      fill={active ? 'currentColor' : 'none'} aria-hidden="true" />
-    {!iconOnly && <span className="wish-filter-label">想做</span>}
-    {count > 0 && <span className="wish-count" aria-hidden="true">{count}</span>}
   </button>;
 }
 

@@ -364,7 +364,7 @@ export function App({ loadHeadingFont }: { loadHeadingFont: () => void }) {
         updateUrl(params => params.set('photo', imageId(image)), true);
         switchView('feed', { start: { nailId: detailNail.id, imageId: imageId(image), token: Date.now() } });
       } : undefined} />}
-    <div className={`mode-dock-scrim${playing ? ' is-dark' : ''}`} aria-hidden="true" />
+    <div className={`mode-dock-scrim${playing ? ' is-feed' : ''}`} aria-hidden="true" />
     <ModeDock playing={playing} onChange={nextPlaying => switchView(nextPlaying ? 'feed' : 'gallery')}
       onShuffle={() => {
         const changed = playing ? feedShuffle.current?.() : gallery.current?.shuffle();

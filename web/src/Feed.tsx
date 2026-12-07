@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type Ref } from 'react';
-import { PanelsTopLeft, RotateCcw, Shuffle, Sparkles } from 'lucide-react';
+import { RotateCcw, Shuffle, Sparkles } from 'lucide-react';
 import { getStored, photoAsset, setStored, wishKey, type Nail, type NailImage } from './data';
 import { FeedCard } from './FeedCard';
 import { buildClusterCandidates, tasteRecipe, type ClusterCard, type RatedAction, type TasteProfileState, type VisionIndex } from './recommend';
@@ -8,7 +8,7 @@ import {
   readSwipeQueue, reconcileSwipeQueue, SWIPE_ENTRY_KEY, SWIPE_QUEUE_KEY, tasteFromFeedback,
   type CardRating, type SwipeFeedback, type SwipeQueue,
 } from './swipe';
-import { Brand, CloseButton, Dialog, HeaderWish } from './ui';
+import { BrowseHeader, CloseButton, Dialog } from './ui';
 
 const HINT_KEY = 'yike-swipe-queue-hint-seen';
 const ANIMATION_FALLBACK_MS = 380;
@@ -374,7 +374,7 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
     let touchOrigin: Touch | undefined;
     function startTouch(event: TouchEvent) {
       const target = event.target;
-      const inFeed = target instanceof Element && target.closest('.feed-home, .browse-dock.is-dark') && !target.closest('dialog');
+      const inFeed = target instanceof Element && target.closest('.feed-home, .browse-dock.is-feed') && !target.closest('dialog');
       touchOrigin = inFeed && event.touches.length === 1 ? event.touches[0] : undefined;
     }
     function preventPagePan(event: TouchEvent) {
@@ -499,21 +499,16 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
   const visibleCards = [[-1, previous], [0, current], [1, upcoming]] as const;
 
   return <div ref={feedHome} className="feed-home">
-    <header className="feed-header">
-      <div className="feed-topbar">
-        <Brand />
-        <div className="feed-tools">
-          <button type="button" className="button taste-toggle" aria-label="审美配方" disabled={!profile || Boolean(animation)}
-            onClick={() => { hideHint(); setRecipeOpen(true); }}>
-            <Sparkles size={16} /><span>{preferredColor || '审美配方'}</span>{steps < 6 && <small className="mono">{steps}/6</small>}
-          </button>
-          <HeaderWish count={wishes.length} pulse={wishPulse} onClick={onWishGallery} />
-          {__STUDIO__ && <a className="icon-button" href="?studio=collect" aria-label="进入管理台" title="进入管理台">
-            <PanelsTopLeft size={19} />
-          </a>}
-        </div>
-      </div>
-    </header>
+    <BrowseHeader wishCount={wishes.length} wishPulse={wishPulse} onWish={onWishGallery}>
+      <button type="button" className="taste-toggle" aria-label="审美配方"
+        aria-description={steps < 6 ? `已评价 ${steps} / 6 张` : preferredColor}
+        disabled={!profile || Boolean(animation)} onClick={() => { hideHint(); setRecipeOpen(true); }}>
+        <span className="taste-chip">
+          <Sparkles size={15} aria-hidden="true" /><span>{preferredColor || '审美配方'}</span>
+          {steps < 6 && <small className="mono" aria-hidden="true">{steps}/6</small>}
+        </span>
+      </button>
+    </BrowseHeader>
 
     <main className="swipe-stage" aria-label="随心选" data-current-index={queue.currentIndex} data-catalog-ready={catalogReady}
       onPointerDown={begin} onPointerMove={move} onPointerUp={end}
