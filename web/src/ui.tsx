@@ -1,21 +1,23 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Check, ChevronLeft, ChevronRight, ExternalLink, Heart, ImageOff, LayoutGrid, Sparkles, X } from 'lucide-react';
-import { dimensions, photoAsset, toggleValue, type Catalog, type Dimension, type NailImage, type Taxonomy } from './data';
+import { asset, dimensions, photoAsset, toggleValue, type Catalog, type Dimension, type NailImage, type Taxonomy } from './data';
 
 export function Brand({ studio = false, href = './' }: { studio?: boolean; href?: string }) {
   return <a className="brand" href={href}>
-    <span aria-hidden="true" className="brand-mark"><span /><span /></span>
+    <img className="brand-avatar" src={asset('icons/brand-avatar.webp')} alt="" width={32} height={32} decoding="async" />
     <span>Yike {studio ? 'Studio' : 'Nail'}</span>
   </a>;
 }
 
 export function ModeDock({ playing, onChange }: { playing: boolean; onChange: (playing: boolean) => void }) {
-  return <nav className={`mode-dock${playing ? ' is-dark' : ''}`} aria-label="浏览方式">
+  return <nav className={`mode-dock${playing ? ' is-dark' : ''}`}
+    style={{ '--dock-index': playing ? 0 : 1 } as CSSProperties} aria-label="浏览方式">
+    <span className="mode-dock-thumb" aria-hidden="true" />
     <button type="button" aria-pressed={playing} onClick={() => { if (!playing) onChange(true); }}>
-      <Sparkles size={17} /> 随心选
+      <Sparkles size={17} /> <span>随心选</span>
     </button>
     <button type="button" aria-pressed={!playing} onClick={() => { if (playing) onChange(false); }}>
-      <LayoutGrid size={17} /> 细心挑
+      <LayoutGrid size={17} /> <span>细心挑</span>
     </button>
   </nav>;
 }
@@ -83,11 +85,27 @@ export function Photo({ image, alt, eager = false, className = '', predecode = f
 export function WishButton({ wished, locked = false, onClick, className = '', label = false, target = '这张图' }: {
   wished: boolean; locked?: boolean; onClick: () => void; className?: string; label?: boolean; target?: string;
 }) {
+  const [press, setPress] = useState(0);
   const name = locked ? `馆主已将${target}加入想做` : `${wished ? '取消想做' : '加入想做'} · ${target}`;
   return <button type="button" className={`wish-button ${className}`} aria-pressed={wished}
-    aria-label={name} title={name} onClick={onClick}>
-    <Heart size={18} fill={wished ? 'currentColor' : 'none'} />
+    aria-label={name} title={name} onClick={() => { setPress(value => value + 1); onClick(); }}>
+    <Heart key={press} className={press ? 'wish-pop' : undefined} size={18} fill={wished ? 'currentColor' : 'none'} />
     {label && <span>{wished ? '已想做' : '想做'}</span>}
+  </button>;
+}
+
+export function HeaderWish({ count, onClick, active, pulse = 0 }: {
+  count: number; onClick: () => void; active?: boolean; pulse?: number;
+}) {
+  const [press, setPress] = useState(0);
+  const iconOnly = active === undefined;
+  return <button type="button" className={`header-wish ${iconOnly ? 'icon-button' : 'button wish-filter'}`}
+    aria-label="想做" aria-pressed={active} aria-description={count ? `已收藏 ${count} 张` : undefined} title="想做"
+    onClick={() => { setPress(value => value + 1); onClick(); }}>
+    <Heart key={press + pulse} className={press || pulse ? 'wish-pop' : undefined} size={iconOnly ? 20 : 17}
+      fill={active ? 'currentColor' : 'none'} aria-hidden="true" />
+    {!iconOnly && <span className="wish-filter-label">想做</span>}
+    {count > 0 && <span className="wish-count" aria-hidden="true">{count}</span>}
   </button>;
 }
 
@@ -118,8 +136,11 @@ export function TagOptions({ catalog, values, onChange, keys = dimensions }: {
   </div>;
 }
 
-export function Thumbnails({ images, index, onChoose }: { images: NailImage[]; index: number; onChoose: (index: number) => void }) {
+export function Thumbnails({ images, index, hydrated, onChoose }: {
+  images: NailImage[]; index: number; hydrated: boolean; onChoose: (index: number) => void;
+}) {
   const strip = useRef<HTMLDivElement>(null);
+  const [nearby, setNearby] = useState(new Set<number>());
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
       const current = strip.current;
@@ -132,11 +153,33 @@ export function Thumbnails({ images, index, onChoose }: { images: NailImage[]; i
     });
     return () => window.cancelAnimationFrame(frame);
   }, [images, index]);
+
+  useEffect(() => {
+    const root = strip.current;
+    if (!root || !hydrated || !('IntersectionObserver' in window)) return;
+    const positions = new Map(Array.from(root.children, (element, position) => [element, position]));
+    const observer = new IntersectionObserver(entries => {
+      setNearby(current => {
+        const next = new Set(current);
+        for (const entry of entries) {
+          const position = positions.get(entry.target);
+          if (position === undefined) continue;
+          if (entry.isIntersecting) next.add(position);
+          else next.delete(position);
+        }
+        return next;
+      });
+    }, { root, rootMargin: '0px 54px' });
+    positions.forEach((_, element) => observer.observe(element));
+    return () => observer.disconnect();
+  }, [hydrated, images]);
+
   if (images.length < 2) return null;
   return <div className="thumb-strip" ref={strip} aria-label="图片缩略图">
     {images.map((image, position) => <button type="button" key={image.src} className="thumb"
       aria-label={`第 ${position + 1} 张图`} aria-pressed={position === index} onClick={() => onChoose(position)}>
-      <Photo key={image.src} image={image} alt="" eager />
+      {hydrated && (Math.abs(position - index) <= 5 || nearby.has(position))
+        ? <Photo image={image} alt="" priority="low" /> : <span className="thumb-placeholder" aria-hidden="true" />}
     </button>)}
   </div>;
 }
@@ -178,8 +221,9 @@ function EdgeBack({ onBack }: { onBack: () => void }) {
     onLostPointerCapture={() => { swipe.current = undefined; }} />;
 }
 
-export function Dialog({ title, onClose, onEdgeBack, className = '', children }: {
-  title: string; onClose: () => void; onEdgeBack?: () => void; className?: string; children: ReactNode;
+export function Dialog({ title, onClose, onEdgeBack, onEnterEnd, top, className = '', children }: {
+  title: string; onClose: () => void; onEdgeBack?: () => void; onEnterEnd?: () => void;
+  top?: ReactNode; className?: string; children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -195,7 +239,10 @@ export function Dialog({ title, onClose, onEdgeBack, className = '', children }:
   return <dialog ref={ref} aria-label={title} className={`dialog ${className}`}
     onClick={event => { if (event.target === event.currentTarget) onClose(); }}
     onCancel={event => { event.preventDefault(); onClose(); }}>
-    <div className="dialog-inner">{children}{onEdgeBack && <EdgeBack onBack={onEdgeBack} />}</div>
+    {top}
+    <div className="dialog-inner" onAnimationEnd={onEnterEnd && (event => {
+      if (event.target === event.currentTarget) onEnterEnd();
+    })}>{children}{onEdgeBack && <EdgeBack onBack={onEdgeBack} />}</div>
   </dialog>;
 }
 

@@ -3,6 +3,7 @@
 import argparse
 import json
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -29,10 +30,19 @@ def settle(page):
     page.locator(TOP).evaluate("(card) => Promise.allSettled(card.getAnimations().map(animation => animation.finished))")
 
 
-def expect_rating(page, photo, rating, caption):
+def expect_rating(page, photo, rating, caption=None):
     expect(page.locator(TOP)).to_have_attribute("data-photo", photo)
     expect(page.locator(TOP)).to_have_attribute("data-rating", rating)
-    expect(page.locator(TOP + " .swipe-rating")).to_have_text(caption)
+    badge = page.locator(TOP + " .swipe-rating")
+    if rating == "neutral":
+        expect(badge).to_have_count(0)
+    else:
+        expect(badge).to_have_text(caption)
+
+
+def expect_theme(page, color, stage):
+    expect(page.locator('meta[name="theme-color"]')).to_have_attribute("content", color)
+    expect(page.locator("html")).to_have_attribute("data-stage", stage)
 
 
 def open_feed(page, url, screenshots, name, cards=2):
@@ -67,7 +77,7 @@ def desktop(browser, url, screenshots, errors):
     upcoming = current(page, NEXT)
     page.locator(NEXT + " img").evaluate("(img) => img.decode().then(() => { window.preloaded = img })")
     drag(155, 0)
-    expect_rating(page, upcoming, "neutral", "未评价")
+    expect_rating(page, upcoming, "neutral")
     assert page.locator(TOP + " img").evaluate("(img) => img === window.preloaded")
     assert len(page.evaluate(WISHES)) == 1
     drag(0, 150)
@@ -81,7 +91,7 @@ def desktop(browser, url, screenshots, errors):
         }
         await new Promise(resolve => setTimeout(resolve, 160));
     }""")
-    expect_rating(page, upcoming, "neutral", "未评价")
+    expect_rating(page, upcoming, "neutral")
     assert page.evaluate(QUEUE)["currentIndex"] == 1
     page.mouse.move(10, 400)
     page.mouse.wheel(0, -360)
@@ -102,6 +112,7 @@ def desktop(browser, url, screenshots, errors):
     assert page.evaluate(QUEUE)["exploreBoostSteps"] == 8
     page.get_by_role("button", name="想做", exact=True).click()
     expect(page.locator(".masonry")).to_be_visible()
+    expect(page.locator(".header-wish .wish-count")).to_have_text("1")
     assert "mode=gallery" in page.url and "wish=1" in page.url
     expect(page.locator(".swipe-card")).to_have_count(0)
     page.go_back()
@@ -153,6 +164,15 @@ def feed_viewport(browser, url, errors):
     page = context.new_page()
     page.on("pageerror", lambda error: errors.append(str(error)))
     open_feed(page, url, None, "feed viewport")
+    expect_theme(page, "#1B1513", "dark")
+    page.locator(".brand-avatar").evaluate("image => image.decode()")
+    page.evaluate("""() => {
+        window.initialDock = document.querySelector('.mode-dock');
+        window.dockMoved = false;
+        window.initialDock.querySelector('.mode-dock-thumb').addEventListener('transitionrun', event => {
+            if (event.propertyName === 'transform') window.dockMoved = true;
+        });
+    }""")
     swipe = touch_drag(context, page)
     first, second = current(page), current(page, NEXT)
     feedback = page.evaluate(FEEDBACK)
@@ -163,13 +183,13 @@ def feed_viewport(browser, url, errors):
         }, { passive: true });
     }""")
     swipe(0, -145, origin=TOP + " .swipe-caption")
-    expect_rating(page, second, "neutral", "未评价")
+    expect_rating(page, second, "neutral")
     swipe(0, 145)
-    expect_rating(page, first, "neutral", "未评价")
+    expect_rating(page, first, "neutral")
 
     page.evaluate("window.feedTouchMoves = []")
     swipe(0, 175, origin=".feed-topbar .brand")
-    expect_rating(page, first, "neutral", "未评价")
+    expect_rating(page, first, "neutral")
     assert page.evaluate("window.feedTouchMoves.includes(true)")
     assert page.evaluate("getComputedStyle(document.documentElement).overscrollBehaviorY") == "none"
     assert page.evaluate("window.scrollY") == 0
@@ -177,13 +197,133 @@ def feed_viewport(browser, url, errors):
 
     page.locator(TOP + " .swipe-picture").click()
     expect(page.locator("dialog[open].detail-dialog")).to_be_visible()
+    expect_theme(page, "#FBF6F1", "light")
+    expect(page.locator(".feed-home")).to_have_css("visibility", "hidden")
     page.evaluate("window.feedTouchMoves = []")
     swipe(0, -110, origin=".detail-dialog .detail-carousel")
     assert not page.evaluate("window.feedTouchMoves.includes(true)")
     page.get_by_role("button", name="关闭", exact=True).click()
+    expect_theme(page, "#1B1513", "dark")
+    expect(page.locator(".feed-home")).to_be_visible()
+
+    swipe(130, 0)
+    expect_rating(page, second, "neutral")
+    expect(page.locator(".header-wish .wish-count")).to_have_text("1")
+    swipe(0, 145)
+    expect_rating(page, first, "like", "已喜欢")
+    swipe(-130, 0)
+    expect_rating(page, second, "neutral")
+    swipe(0, 145)
+    expect_rating(page, first, "dislike", "不喜欢")
+
     page.get_by_role("button", name="细心挑", exact=True).click()
     expect(page.locator(".masonry")).to_be_visible()
+    expect_theme(page, "#FBF6F1", "light")
+    assert page.evaluate("window.initialDock === document.querySelector('.mode-dock')")
+    page.wait_for_function("window.dockMoved")
+    expect(page.locator(".mode-dock-scrim")).to_have_css("opacity", "1")
     assert page.evaluate("getComputedStyle(document.documentElement).overscrollBehaviorY") == "auto"
+    page.evaluate("window.scrollTo(0, 520)")
+    expect(page.locator(".site-header")).to_have_attribute("data-scrolled", "true")
+    scroll = page.evaluate("scrollY")
+    page.get_by_role("button", name="随心选", exact=True).click()
+    expect_theme(page, "#1B1513", "dark")
+    page.get_by_role("button", name="细心挑", exact=True).click()
+    expect_theme(page, "#FBF6F1", "light")
+    page.wait_for_function("y => Math.abs(scrollY - y) < 3", arg=scroll)
+    context.close()
+
+
+def detail_loading(browser, url, errors):
+    context = browser.new_context(viewport={"width": 393, "height": 852}, has_touch=True, is_mobile=True,
+                                  permissions=["clipboard-read", "clipboard-write"])
+    page = context.new_page()
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    public = Path(__file__).resolve().parents[1] / "web/public"
+    library = json.loads((public / "data/nails.json").read_text())
+    nail = next(note for note in library["items"] if len(note["images"]) == 10
+                and all((public / image["src"]).is_file() for image in note["images"]))
+    images = nail["images"]
+    selected = images[5].get("imageId") or images[5]["src"]
+    queue = {"version": 1, "keys": [json.dumps([nail["id"], selected], separators=(",", ":"))],
+             "currentIndex": 0, "exploreBoostSteps": 0}
+    page.add_init_script(f"""(() => {{
+        localStorage.setItem('yike-swipe-queue-v1', {json.dumps(json.dumps(queue))});
+        const fetchNow = window.fetch.bind(window);
+        const held = new Promise(resolve => {{ window.releaseCatalog = resolve; }});
+        window.fetch = (input, options) => new URL(input, location.href).pathname.endsWith('/data/nails.json')
+            ? held.then(() => fetchNow(input, options)) : fetchNow(input, options);
+    }})();""")
+    note = "第一行配方\n第二行配方\n第三行配方\n第四行配方 #棕色美甲[话题]#"
+    page.route("**/data/nails.json", lambda route: route.fulfill(json={**library, "items": [{**nail, "noteText": note}]}))
+    page.goto(url)
+    stage = page.get_by_role("main", name="随心选")
+    expect(stage).to_have_attribute("data-catalog-ready", "false")
+    expect(page.locator(TOP)).to_have_attribute("data-photo", selected)
+    expect(page.locator(TOP + " .photo.loaded img")).to_be_visible()
+    page.locator(TOP + " .swipe-source button").click()
+    detail = page.locator("dialog[open].detail-dialog")
+    carousel = detail.locator(".detail-carousel")
+    counter = detail.locator(".detail-image-tools .mono")
+    expect(detail.get_by_text("正在加载完整图集…")).to_be_visible()
+    expect(carousel.locator("img")).to_have_count(1)
+    carousel.locator("img").evaluate("image => { window.openingImage = image; }")
+    page.evaluate("window.releaseCatalog()")
+    expect(counter).to_have_text("6 / 10")
+    assert carousel.locator('.zoom-frame[aria-hidden="false"] img').evaluate("image => image === window.openingImage")
+    page.wait_for_function("""() => {
+        const track = document.querySelector('.detail-carousel');
+        return Math.abs(track.scrollLeft - 5 * track.clientWidth) < 2;
+    }""")
+
+    detail.get_by_role("button", name="关闭", exact=True).click()
+    expect(detail).to_have_count(0)
+    page.evaluate("""() => {
+        const show = HTMLDialogElement.prototype.showModal;
+        HTMLDialogElement.prototype.showModal = function () {
+            if (this.matches('.detail-dialog')) window.albumOpening = {
+                photos: this.querySelectorAll('.detail-carousel img').length,
+                thumbs: this.querySelectorAll('.thumb img').length,
+            };
+            return show.call(this);
+        };
+    }""")
+    page.locator(TOP + " .swipe-source button").click()
+    assert page.evaluate("window.albumOpening") == {"photos": 1, "thumbs": 0}
+    expect(carousel.locator("img")).to_have_count(3)
+    expect(detail.locator(".thumb")).to_have_count(10)
+    expect(detail.locator(".thumb img").first).to_have_attribute("loading", "lazy")
+    expect(detail.locator(".thumb img").first).to_have_attribute("fetchpriority", "low")
+    assert detail.evaluate("element => getComputedStyle(element, '::backdrop').backdropFilter") == "none"
+    assert detail.evaluate("element => getComputedStyle(element, '::backdrop').backgroundColor") == "rgb(251, 246, 241)"
+
+    detail.get_by_role("button", name="下一张图", exact=True).click()
+    expect(counter).to_have_text("7 / 10")
+    seventh = images[6].get("imageId") or images[6]["src"]
+    page.wait_for_function("id => new URLSearchParams(location.search).get('photo') === id", arg=seventh)
+    slide = carousel.locator('.zoom-frame[aria-hidden="false"]')
+    slide.click()
+    expect(carousel).to_have_attribute("data-zoomed", "true")
+    slide.click()
+    expect(carousel).to_have_attribute("data-zoomed", "false")
+
+    expect(detail.locator(".detail-tags li").first).to_be_visible()
+    expect(detail.locator(".note-text")).to_have_text("第一行配方 第二行配方 第三行配方 第四行配方")
+    detail.get_by_role("button", name="展开全部").click()
+    expect(detail.locator(".detail-note-preview")).to_have_attribute("data-expanded", "true")
+    color = nail["palette"][0]
+    detail.get_by_role("button", name=f"复制色号 {color}").click()
+    expect(detail.locator(".copy-status")).to_have_text(f"已复制 {color}")
+    assert page.evaluate("navigator.clipboard.readText()") == color
+
+    detail.evaluate("""dialog => {
+        dialog.querySelectorAll('.thumb')[0].click();
+        dialog.querySelector('.close-button').click();
+    }""")
+    expect(detail).to_have_count(0)
+    page.go_forward()
+    expect(counter).to_have_text("1 / 10")
+    assert parse_qs(urlsplit(page.url).query)["photo"] == [images[0].get("imageId") or images[0]["src"]]
     context.close()
 
 
@@ -225,7 +365,7 @@ def touch(browser, url, screenshots, errors):
     swipe(-132, -6, lead=(0, -60))
     swipe(140, -1, cancel=True)
     swipe(0, 150)
-    expect_rating(page, initial, "neutral", "未评价")
+    expect_rating(page, initial, "neutral")
     expect(page.locator("dialog[open]")).to_have_count(0)
     assert page.evaluate(FEEDBACK) == clean
     assert page.evaluate(WISHES) == []
@@ -234,7 +374,7 @@ def touch(browser, url, screenshots, errors):
     card_width = page.locator(TOP).evaluate("(card) => card.offsetWidth")
     record_swipe_transition(page)
     swipe(130, -20, lead=(0, -16))
-    expect_rating(page, second, "neutral", "未评价")
+    expect_rating(page, second, "neutral")
     frames = page.evaluate("window.swipeFrames")
     assert len(frames) > 1, frames
     assert min(frame["x"] for frame in frames) >= 129, frames[:3]
@@ -245,46 +385,46 @@ def touch(browser, url, screenshots, errors):
 
     third = current(page, NEXT)
     swipe(-132, 4)
-    expect_rating(page, third, "neutral", "未评价")
+    expect_rating(page, third, "neutral")
     assert page.evaluate(QUEUE)["currentIndex"] == 2
     swipe(20, 145, lead=(16, 0))
     expect_rating(page, second, "dislike", "不喜欢")
     swipe(-132, 4)
-    expect_rating(page, third, "neutral", "未评价")
+    expect_rating(page, third, "neutral")
     swipe(0, 145)
-    expect_rating(page, second, "neutral", "未评价")
+    expect_rating(page, second, "neutral")
     swipe(0, 145)
     expect_rating(page, initial, "like", "已喜欢")
     swipe(130, -3)
-    expect_rating(page, second, "neutral", "未评价")
+    expect_rating(page, second, "neutral")
     assert page.evaluate(FEEDBACK)["ratings"] == {}
     assert page.evaluate(WISHES) == []
 
     swipe(0, 145)
-    expect_rating(page, initial, "neutral", "未评价")
+    expect_rating(page, initial, "neutral")
     swipe(-130, 0)
-    expect_rating(page, second, "neutral", "未评价")
+    expect_rating(page, second, "neutral")
     swipe(0, 145)
     expect_rating(page, initial, "dislike", "不喜欢")
     swipe(130, 0)
-    expect_rating(page, second, "neutral", "未评价")
+    expect_rating(page, second, "neutral")
     swipe(0, 145)
     expect_rating(page, initial, "like", "已喜欢")
     assert len(page.evaluate(WISHES)) == 1
     swipe(-130, 0)
-    expect_rating(page, second, "neutral", "未评价")
+    expect_rating(page, second, "neutral")
     assert page.evaluate(WISHES) == []
 
     rated = page.evaluate(FEEDBACK)
     swipe(0, -145)
-    expect_rating(page, third, "neutral", "未评价")
+    expect_rating(page, third, "neutral")
     assert page.evaluate(FEEDBACK) == rated
     expect(page.locator(".swipe-hint")).to_have_count(0)
     page.reload()
-    expect_rating(page, third, "neutral", "未评价")
+    expect_rating(page, third, "neutral")
     assert page.evaluate(QUEUE)["currentIndex"] == 2
     swipe(0, 145)
-    expect_rating(page, second, "neutral", "未评价")
+    expect_rating(page, second, "neutral")
     swipe(0, 145)
     expect_rating(page, initial, "dislike", "不喜欢")
     expect(page.locator(".swipe-actions")).to_have_count(0)
@@ -317,13 +457,13 @@ def last_card(browser, url, errors):
     swipe(0, -140)
     last = advance(page, first)
     swipe(0, -140)
-    expect_rating(page, last, "neutral", "未评价")
+    expect_rating(page, last, "neutral")
     expect(page.locator(".swipe-edge-message")).to_have_text("已经是最后一张")
     swipe(-130, 0)
     expect_rating(page, last, "dislike", "不喜欢")
     expect(page.locator(".swipe-edge-message")).to_have_text("已经是最后一张")
     swipe(0, 140)
-    expect_rating(page, first, "neutral", "未评价")
+    expect_rating(page, first, "neutral")
     swipe(130, 0)
     expect_rating(page, last, "dislike", "不喜欢")
     page.reload()
@@ -356,20 +496,20 @@ def startup(browser, url, errors):
     swipe = touch_drag(context, page)
     second = current(page, NEXT)
     swipe(130, 0)
-    expect_rating(page, second, "neutral", "未评价")
+    expect_rating(page, second, "neutral")
     for _ in range(2):
         upcoming = current(page, NEXT)
         swipe(0, -145)
-        expect_rating(page, upcoming, "neutral", "未评价")
+        expect_rating(page, upcoming, "neutral")
         expect(page.locator(TOP + " .photo.loaded img")).to_be_visible()
     viewing = current(page)
     page.evaluate("window.releaseCatalog()")
     expect(stage).to_have_attribute("data-catalog-ready", "true")
-    expect_rating(page, viewing, "neutral", "未评价")
+    expect_rating(page, viewing, "neutral")
     page.wait_for_function("Boolean(localStorage.getItem('yike-swipe-entry-v1'))")
     page.reload()
     expect(stage).to_have_attribute("data-catalog-ready", "false")
-    expect_rating(page, viewing, "neutral", "未评价")
+    expect_rating(page, viewing, "neutral")
     expect(page.locator(TOP + " .photo.loaded img")).to_be_visible()
     page.evaluate("window.releaseCatalog()")
     expect(stage).to_have_attribute("data-catalog-ready", "true")
@@ -418,10 +558,11 @@ def main():
             desktop(browser, args.url, args.screenshots, errors)
             touch(browser, args.url, args.screenshots, errors)
             feed_viewport(browser, args.url, errors)
+            detail_loading(browser, args.url, errors)
             last_card(browser, args.url, errors)
             startup(browser, args.url, errors)
             assert not errors, errors
-    print("Passed: early first photo, four images ahead, catalog handoff, rating history, gesture axis locking and boundaries.")
+    print("Passed: swipe loading and history, gesture isolation, theme and dock, and staged detail album loading.")
 
 
 if __name__ == "__main__":

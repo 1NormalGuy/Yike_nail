@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
-import { Heart, PanelsTopLeft, RotateCcw, Shuffle, Sparkles } from 'lucide-react';
+import { memo, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
+import { PanelsTopLeft, RotateCcw, Shuffle, Sparkles } from 'lucide-react';
 import { getStored, photoAsset, setStored, wishKey, type Nail, type NailImage } from './data';
 import { FeedCard } from './FeedCard';
 import { buildClusterCandidates, tasteRecipe, type ClusterCard, type RatedAction, type TasteProfileState, type VisionIndex } from './recommend';
@@ -8,7 +8,7 @@ import {
   readSwipeQueue, reconcileSwipeQueue, SWIPE_ENTRY_KEY, SWIPE_QUEUE_KEY, tasteFromFeedback,
   type CardRating, type SwipeFeedback, type SwipeQueue,
 } from './swipe';
-import { Brand, CloseButton, Dialog, ModeDock } from './ui';
+import { Brand, CloseButton, Dialog, HeaderWish } from './ui';
 
 const HINT_KEY = 'yike-swipe-queue-hint-seen';
 const ANIMATION_FALLBACK_MS = 380;
@@ -85,14 +85,14 @@ function Recipe({ profile, onClose, onExplore, onReset }: {
   </Dialog>;
 }
 
-export function Feed({ items, vision, catalogReady, entryCard, entryAhead, entryRevision, onFirstPhoto, wishes,
-  feedback, onFeedback, onRate, session, start, error, onRetry, onOpen, onGallery, onWishGallery }: {
+export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard, entryAhead, entryRevision, onFirstPhoto, wishes,
+  feedback, onFeedback, onRate, session, start, error, onRetry, onOpen, onWishGallery }: {
   items?: Nail[]; vision?: VisionIndex; wishes: string[]; feedback?: SwipeFeedback;
   catalogReady: boolean; entryCard?: string; entryAhead?: string[]; entryRevision?: string; onFirstPhoto: () => void;
   onFeedback: (feedback: SwipeFeedback) => void;
   onRate: (key: string, action: RatedAction, dwellMs: number) => CardRating | undefined;
   session: FeedSession; start?: FeedStart; error: boolean; onRetry: () => void;
-  onOpen: (nail: Nail, image: NailImage) => void; onGallery: () => void; onWishGallery: () => void;
+  onOpen: (nail: Nail, image: NailImage) => void; onWishGallery: () => void;
 }) {
   const candidates = useMemo(() => buildClusterCandidates(items ?? [], vision), [items, vision]);
   const cards = useMemo(() => indexPhotos(candidates, vision), [candidates, vision]);
@@ -108,6 +108,7 @@ export function Feed({ items, vision, catalogReady, entryCard, entryAhead, entry
   }, [onFirstPhoto]);
   const [motion, setMotion] = useState<CardMotion>();
   const [recipeOpen, setRecipeOpen] = useState(false);
+  const [wishPulse, setWishPulse] = useState(0);
   const [hint, setHint] = useState(() => !getStored(HINT_KEY, false));
   const [announcement, setAnnouncement] = useState('');
   const [edgeMessage, setEdgeMessage] = useState('');
@@ -346,12 +347,13 @@ export function Feed({ items, vision, catalogReady, entryCard, entryAhead, entry
     const onWheel = (event: WheelEvent) => handleWheel(event);
     let touchOrigin: Touch | undefined;
     function startTouch(event: TouchEvent) {
-      touchOrigin = event.touches.length === 1 ? event.touches[0] : undefined;
+      const target = event.target;
+      const inFeed = target instanceof Element && target.closest('.feed-home, .mode-dock.is-dark') && !target.closest('dialog');
+      touchOrigin = inFeed && event.touches.length === 1 ? event.touches[0] : undefined;
     }
     function preventPagePan(event: TouchEvent) {
       const touch = event.touches[0];
       if (!event.cancelable || event.touches.length !== 1 || !touchOrigin || touch.identifier !== touchOrigin.identifier) return;
-      if (event.target instanceof Element && event.target.closest('dialog')) return;
       const dx = Math.abs(touch.clientX - touchOrigin.clientX);
       const dy = Math.abs(touch.clientY - touchOrigin.clientY);
       const atEdge = touchOrigin.clientX < SWIPE_EDGE || touchOrigin.clientX > window.innerWidth - SWIPE_EDGE;
@@ -359,12 +361,12 @@ export function Feed({ items, vision, catalogReady, entryCard, entryAhead, entry
       if (Math.max(dx, dy) >= 4 && (!atEdge || dy > dx)) event.preventDefault();
     }
     surface.addEventListener('wheel', onWheel, { passive: false });
-    surface.addEventListener('touchstart', startTouch, { passive: true });
-    surface.addEventListener('touchmove', preventPagePan, { passive: false });
+    document.addEventListener('touchstart', startTouch, { passive: true });
+    document.addEventListener('touchmove', preventPagePan, { passive: false });
     return () => {
       surface.removeEventListener('wheel', onWheel);
-      surface.removeEventListener('touchstart', startTouch);
-      surface.removeEventListener('touchmove', preventPagePan);
+      document.removeEventListener('touchstart', startTouch);
+      document.removeEventListener('touchmove', preventPagePan);
     };
   }, []);
 
@@ -377,6 +379,7 @@ export function Feed({ items, vision, catalogReady, entryCard, entryAhead, entry
     }
     const message = result === 'like' ? '已喜欢' : result === 'dislike' ? '已标为不喜欢'
       : action === 'like' ? '已取消喜欢' : '已取消不喜欢';
+    if (result === 'like') setWishPulse(value => value + 1);
     step(1, { direction: action === 'like' ? 1 : -1, message });
   }
 
@@ -477,7 +480,7 @@ export function Feed({ items, vision, catalogReady, entryCard, entryAhead, entry
           onClick={() => { hideHint(); setRecipeOpen(true); }}>
           <Sparkles size={16} /><span>{preferredColor || '审美配方'}</span>{steps < 6 && <small className="mono">{steps}/6</small>}
         </button>
-        <button type="button" className="icon-button" aria-label="想做" title="想做" onClick={onWishGallery}><Heart size={20} /></button>
+        <HeaderWish count={wishes.length} pulse={wishPulse} onClick={onWishGallery} />
         {__STUDIO__ && <a className="icon-button" href="?studio=collect" aria-label="进入管理台" title="进入管理台">
           <PanelsTopLeft size={19} />
         </a>}
@@ -525,7 +528,6 @@ export function Feed({ items, vision, catalogReady, entryCard, entryAhead, entry
     </main>
 
     <div role="status" className="sr-only">{announcement}</div>
-    <ModeDock playing onChange={onGallery} />
     {recipeOpen && profile && <Recipe profile={profile} onClose={() => setRecipeOpen(false)} onReset={() => {
       session.ahead = [];
       setPreviewKeys([]);
@@ -541,4 +543,4 @@ export function Feed({ items, vision, catalogReady, entryCard, entryAhead, entry
       setAnnouncement('接下来八张新卡会多探索不同款式');
     }} />}
   </div>;
-}
+});

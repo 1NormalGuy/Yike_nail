@@ -15,7 +15,9 @@ from .config import ROOT, StudioError
 
 DATA_PATH = "web/public/data/nails.json"
 MEDIA_PATH = "web/public/media/nails"
-TARGETS = [DATA_PATH, "web/public/data/taxonomy.json", MEDIA_PATH]
+ICONS_PATH = "web/public/icons"
+MANIFEST_PATH = "web/public/manifest.webmanifest"
+TARGETS = [DATA_PATH, "web/public/data/taxonomy.json", MANIFEST_PATH, ICONS_PATH, MEDIA_PATH]
 GITHUB = re.compile(r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)"
                     r"([A-Za-z0-9-]+)/([A-Za-z0-9._-]+?)(?:\.git)?/?$")
 REMOTE = "refs/remotes/origin/main"
@@ -96,10 +98,14 @@ def note_sync_states(items):
 
 
 def active_targets():
-    # An untracked empty media directory has no pathspec. A tracked deletion must still be staged.
+    # Skip empty, untracked directories while still staging tracked deletions.
     paths = git("ls-files", "--", *TARGETS).stdout.splitlines()
-    return [target for target in TARGETS if (ROOT / target).is_file() or any((ROOT / target).glob("*/*.webp")) or any(
-        path == target or path.startswith(target + "/") for path in paths)]
+    return [
+        target for target in TARGETS
+        if (ROOT / target).is_file()
+        or any(path == target or path.startswith(target + "/") for path in paths)
+        or ((ROOT / target).is_dir() and any(path.is_file() for path in (ROOT / target).rglob("*")))
+    ]
 
 
 def status():

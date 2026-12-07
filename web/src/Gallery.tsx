@@ -1,10 +1,11 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { ChevronDown, Heart, Images, PanelsTopLeft, Play, Search, SlidersHorizontal, X } from 'lucide-react';
+import { memo, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type Ref } from 'react';
+import { ChevronDown, Images, PanelsTopLeft, Play, Search, SlidersHorizontal, X } from 'lucide-react';
 import {
-  dimensions, emptyFilters, matchesNail, toggleValue, wishedByStudio, wishKey, wordCount,
+  dimensions, emptyFilters, imageId, matchesNail, toggleValue, wishedByStudio, wishKey, wordCount,
   type Catalog, type Dimension, type Filters, type Library, type Nail, type NailImage,
 } from './data';
-import { Brand, EmptyArt, ModeDock, Palette, Photo, SourceLink, TagOptions, WishButton } from './ui';
+import type { VisionIndex } from './recommend';
+import { Brand, EmptyArt, HeaderWish, Palette, Photo, SourceLink, TagOptions, WishButton } from './ui';
 
 const FIRST_CARD_KEY = 'yike-gallery-first-card';
 const PAGE_SIZE = 30;
@@ -34,8 +35,26 @@ function shuffleRank(key: string, seed: number, previousFirst: string) {
   return Math.imul(hash ^ (hash >>> 16), 0x85ebca6b) >>> 0;
 }
 
-function NailCard({ nail, image, wished, onWish, onOpen, eager, showSource }: {
+function previewPalette(nail: Nail, image: NailImage, vision?: VisionIndex) {
+  const record = vision?.items[imageId(image)];
+  const labels = [...dimensions.flatMap(key => nail.taxonomy[key]), ...nail.customTags, ...(nail.siteTags ?? [])];
+  if (record && vision) {
+    labels.push(vision.vocab.colors[record.pc], vision.vocab.colors[record.sc], ...record.vb.map(tag => vision.vocab.vibe[tag]));
+  }
+  if (labels.some(label => /暗黑|酷黑/.test(label))) return nail.palette;
+
+  const colors: string[] = [];
+  const dark: string[] = [];
+  for (const color of nail.palette) {
+    const rgb = [1, 3, 5].map(offset => Number.parseInt(color.slice(offset, offset + 2), 16));
+    (Math.max(...rgb) < 35 ? dark : colors).push(color);
+  }
+  return colors.length === 2 && dark.length ? [...colors, dark[0]] : colors;
+}
+
+function NailCard({ nail, image, vision, wished, onWish, onOpen, eager, showSource }: {
   nail: Nail; image: NailImage; wished: boolean; onWish: () => void; onOpen: () => void; eager: boolean; showSource: boolean;
+  vision?: VisionIndex;
 }) {
   const content = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState(0);
@@ -51,6 +70,7 @@ function NailCard({ nail, image, wished, onWish, onOpen, eager, showSource }: {
   const tags = [nail.taxonomy.styles[0], nail.taxonomy.shapes[0] || nail.taxonomy.moods[0]]
     .filter(Boolean);
   const position = nail.images.indexOf(image) + 1;
+  const palette = previewPalette(nail, image, vision);
   return <article className="masonry-item" style={{ '--card-height': height } as CSSProperties}>
     <div className="nail-card" ref={content}>
       <div className="card-visual">
@@ -65,7 +85,7 @@ function NailCard({ nail, image, wished, onWish, onOpen, eager, showSource }: {
           onClick={onOpen}>{nail.title}</button></h2>
         <div className="card-meta">
           <div className="card-tags">{tags.map(tag => <span key={tag}>{tag}</span>)}</div>
-          <Palette colors={nail.palette} />
+          {palette.length > 0 && <Palette colors={palette} />}
         </div>
       </div>
     </div>
@@ -78,19 +98,27 @@ function Skeleton() {
   </div>;
 }
 
-export function Gallery({ data, error, onRetry, filters, wishes, galleryOrder, list, onFilters, onOpen, onWish,
-  onFeed, onRememberList }: {
-  data?: { library: Library; catalog: Catalog }; error: boolean; onRetry: () => void;
+export const Gallery = memo(function Gallery({ data, vision, error, onRetry, filters, wishes, galleryOrder, list, onFilters, onOpen, onWish, listRef }: {
+  data?: { library: Library; catalog: Catalog }; vision?: VisionIndex; error: boolean; onRetry: () => void;
   filters: Filters; wishes: Set<string>; galleryOrder: ReturnType<typeof newGalleryOrder>; list?: GalleryListState;
   onFilters: (filters: Filters) => void; onOpen: (nail: Nail, image: NailImage) => void;
-  onWish: (nail: Nail, image: NailImage) => void; onFeed: () => void;
-  onRememberList: (list: GalleryListState) => void;
+  onWish: (nail: Nail, image: NailImage) => void; listRef: Ref<() => GalleryListState>;
 }) {
   const [expanded, setExpanded] = useState(Boolean(list?.expanded));
   const [limit, setLimit] = useState(list?.limit ?? PAGE_SIZE);
+  const [scrolled, setScrolled] = useState(() => window.scrollY > 8);
   const sentinel = useRef<HTMLDivElement>(null);
   const restoreScroll = useRef(list?.scroll ?? 0);
   const restored = useRef(false);
+
+  useImperativeHandle(listRef, () => () => ({ scroll: window.scrollY, limit, expanded }), [limit, expanded]);
+
+  useEffect(() => {
+    const update = () => setScrolled(window.scrollY > 8);
+    update();
+    window.addEventListener('scroll', update, { passive: true });
+    return () => window.removeEventListener('scroll', update);
+  }, []);
 
   useLayoutEffect(() => {
     if (!data || restored.current) return;
@@ -139,10 +167,6 @@ export function Gallery({ data, error, onRetry, filters, wishes, galleryOrder, l
     setLimit(PAGE_SIZE);
   }
 
-  function rememberList() {
-    onRememberList({ scroll: window.scrollY, limit, expanded });
-  }
-
   function changeTag(key: Dimension, tag: string) {
     const values = filters.taxonomy[key];
     const next = toggleValue(values, tag);
@@ -156,7 +180,7 @@ export function Gallery({ data, error, onRetry, filters, wishes, galleryOrder, l
 
   return <>
     <a className="skip-link" href="#gallery-content">跳到美甲列表</a>
-    <header className="site-header">
+    <header className="site-header" data-scrolled={scrolled || undefined}>
       <div className="header-inner">
         <div className="brand-group"><Brand />
           {data && <span className="header-count mono">{wordCount(data.library.items.length)} 款收录</span>}
@@ -165,10 +189,7 @@ export function Gallery({ data, error, onRetry, filters, wishes, galleryOrder, l
           <label className="search-box"><Search size={17} /><input value={filters.q} type="search"
             placeholder="搜索美甲" aria-label="搜索款式、笔记或标签"
             onChange={event => apply({ ...filters, q: event.target.value })} /></label>
-          <button type="button" className="button wish-filter" aria-label="想做" aria-pressed={filters.wish}
-            onClick={() => apply({ ...filters, wish: !filters.wish })}>
-            <Heart size={17} fill={filters.wish ? 'currentColor' : 'none'} /> <span>想做</span>
-          </button>
+          <HeaderWish count={wishes.size} active={filters.wish} onClick={() => apply({ ...filters, wish: !filters.wish })} />
           {__STUDIO__ && <a className="icon-button studio-entry" href="?studio=collect" aria-label="进入管理台"
             title="进入管理台"><PanelsTopLeft size={19} /></a>}
         </div>
@@ -209,8 +230,8 @@ export function Gallery({ data, error, onRetry, filters, wishes, galleryOrder, l
         {cards.length > 0 ? <>
           <div className="masonry" aria-label="美甲款式">
             {cards.slice(0, limit).map(({ nail, image, key }, index) => <NailCard key={key}
-              nail={nail} image={image} wished={wished(nail, image)} showSource={filters.wish}
-              onWish={() => onWish(nail, image)} onOpen={() => { rememberList(); onOpen(nail, image); }} eager={index < 5} />)}
+              nail={nail} image={image} vision={vision} wished={wished(nail, image)} showSource={filters.wish}
+              onWish={() => onWish(nail, image)} onOpen={() => onOpen(nail, image)} eager={index < 5} />)}
           </div>
           {limit < cards.length && <div ref={sentinel} className="load-more">
             <button type="button" className="button" onClick={() => setLimit(limit + PAGE_SIZE)}>加载更多</button>
@@ -228,6 +249,5 @@ export function Gallery({ data, error, onRetry, filters, wishes, galleryOrder, l
       </div> : <Skeleton />)}
     </main>
 
-    <ModeDock playing={false} onChange={() => { rememberList(); onFeed(); }} />
   </>;
-}
+});

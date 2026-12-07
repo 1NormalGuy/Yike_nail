@@ -18,6 +18,24 @@ class PageResponse(BytesIO):
 
 
 class PublishTest(unittest.TestCase):
+    def test_staging_includes_new_icons_manifest_and_tracked_icon_deletions(self):
+        with TemporaryDirectory() as directory, patch.object(publish, "ROOT", Path(directory)), \
+             patch.object(publish, "git") as git:
+            git.return_value.stdout = ""
+            icons = publish.ROOT / publish.ICONS_PATH
+            icons.mkdir(parents=True)
+            self.assertNotIn(publish.ICONS_PATH, publish.active_targets())
+
+            icon = icons / "favicon-32.png"
+            icon.write_bytes(b"icon")
+            manifest = publish.ROOT / publish.MANIFEST_PATH
+            manifest.write_text("{}")
+            self.assertEqual(publish.active_targets(), [publish.MANIFEST_PATH, publish.ICONS_PATH])
+
+            icon.unlink()
+            git.return_value.stdout = f"{publish.ICONS_PATH}/{icon.name}\n"
+            self.assertIn(publish.ICONS_PATH, publish.active_targets())
+
     def test_note_sync_status_uses_the_remote_version_and_its_images(self):
         def nail(key):
             return {"id": key, "title": key, "images": [{"src": f"media/nails/{key}/01.webp"}]}

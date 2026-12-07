@@ -13,7 +13,6 @@ export function FeedCard({ card, position, rating, vocab = VISION_VOCAB, style, 
 }) {
   const { nail, vision } = card;
   const active = position === 0;
-  const ratingText = rating === 'like' ? '已喜欢' : rating === 'dislike' ? '不喜欢' : '未评价';
   const tags = vision ? [
     vocab.colors[vision.pc], vocab.luster[vision.lf[0]], vocab.shape[vision.ns],
     ...vision.cr.slice(0, 1).map(index => vocab.craft[index]),
@@ -27,11 +26,9 @@ export function FeedCard({ card, position, rating, vocab = VISION_VOCAB, style, 
         {(active || loadPhoto) && <Photo key={card.image.src} image={card.image} alt={active ? nail.title : ''}
           eager predecode priority={position >= 0 ? 'high' : 'low'} onSettled={onPhotoSettled} />}
       </button>
-      <span className={`swipe-rating is-${rating}`} aria-hidden={Boolean(stamp) || undefined} hidden={Boolean(stamp)}>
-        {rating === 'like' && <Heart size={13} fill="currentColor" />}
-        {rating === 'dislike' && <X size={14} />}
-        {ratingText}
-      </span>
+      {rating !== 'neutral' && !stamp && <span className={`swipe-rating is-${rating}`}>
+        {rating === 'like' ? <><Heart size={13} fill="currentColor" /> 已喜欢</> : <><X size={14} /> 不喜欢</>}
+      </span>}
       {stamp && <div className={`swipe-stamp is-${stamp.action}`} style={{ opacity: stamp.opacity }} aria-hidden="true">
         {stamp.action === 'like' ? <Heart size={19} fill={stamp.cancel ? 'none' : 'currentColor'} /> : <X size={21} />}
         {stamp.cancel ? `取消${stamp.action === 'like' ? '喜欢' : '不喜欢'}` : stamp.action === 'like' ? '喜欢' : '不喜欢'}
