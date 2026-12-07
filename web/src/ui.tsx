@@ -4,7 +4,7 @@ import { asset, dimensions, photoAsset, toggleValue, type Catalog, type Dimensio
 
 export function Brand({ studio = false, href = './' }: { studio?: boolean; href?: string }) {
   return <a className="brand" href={href}>
-    <img className="brand-avatar" src={asset('icons/brand-avatar.webp')} alt="" width={32} height={32} decoding="async" />
+    <img className="brand-avatar" src={asset('icons/brand-avatar.webp?v=watercolor')} alt="" width={32} height={32} decoding="async" />
     <span>Yike {studio ? 'Studio' : 'Nail'}</span>
   </a>;
 }
