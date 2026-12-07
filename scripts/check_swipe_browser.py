@@ -130,18 +130,43 @@ def desktop(browser, url, screenshots, errors):
 def touch_drag(context, page):
     cdp = context.new_cdp_session(page)
 
-    def swipe(dx, dy, edge=False, cancel=False):
+    def swipe(dx, dy, edge=False, cancel=False, *, lead=(0, 0)):
         box = page.locator(TOP + " .swipe-picture").bounding_box()
         x = 12 if edge else box["x"] + box["width"] / 2
         y = box["y"] + box["height"] * 0.45
         cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": x, "y": y}]})
+        lead_x, lead_y = lead
+        if lead_x or lead_y:
+            cdp.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": x + lead_x, "y": y + lead_y}]})
         for step in range(1, 13):
-            point = {"x": x + dx * step / 12, "y": y + dy * step / 12}
+            point = {"x": x + lead_x + (dx - lead_x) * step / 12,
+                     "y": y + lead_y + (dy - lead_y) * step / 12}
             cdp.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [point]})
         cdp.send("Input.dispatchTouchEvent", {"type": "touchCancel" if cancel else "touchEnd", "touchPoints": []})
         settle(page)
 
     return swipe
+
+
+def record_swipe_transition(page):
+    page.locator(TOP).evaluate("""card => {
+        const stack = card.parentElement;
+        const next = stack.querySelector('[data-position="1"]');
+        window.swipeFrames = [];
+        function record() {
+            if (!stack.hasAttribute('data-sliding')) return;
+            const outgoing = new DOMMatrixReadOnly(getComputedStyle(card).transform);
+            const incoming = new DOMMatrixReadOnly(getComputedStyle(next).transform);
+            window.swipeFrames.push({ x: outgoing.m41, y: outgoing.m42, nextY: incoming.m42 });
+            requestAnimationFrame(record);
+        }
+        function start(event) {
+            if (event.target !== card || event.propertyName !== 'transform') return;
+            stack.removeEventListener('transitionstart', start);
+            record();
+        }
+        stack.addEventListener('transitionstart', start);
+    }""")
 
 
 def touch(browser, url, screenshots, errors):
@@ -155,6 +180,10 @@ def touch(browser, url, screenshots, errors):
     clean = page.evaluate(FEEDBACK)
     swipe(126, 2, edge=True)
     swipe(45, -46)
+    swipe(126, -90)
+    swipe(90, -126)
+    swipe(3, -140, lead=(60, 0))
+    swipe(-132, -6, lead=(0, -60))
     swipe(140, -1, cancel=True)
     swipe(0, 150)
     expect_rating(page, initial, "neutral", "未评价")
@@ -163,8 +192,15 @@ def touch(browser, url, screenshots, errors):
     assert page.evaluate(WISHES) == []
 
     second = current(page, NEXT)
-    swipe(130, -3)
+    card_width = page.locator(TOP).evaluate("(card) => card.offsetWidth")
+    record_swipe_transition(page)
+    swipe(130, -20, lead=(0, -16))
     expect_rating(page, second, "neutral", "未评价")
+    frames = page.evaluate("window.swipeFrames")
+    assert len(frames) > 1, frames
+    assert min(frame["x"] for frame in frames) >= 129, frames[:3]
+    assert max(frame["x"] for frame in frames) > card_width, frames[-3:]
+    assert all(abs(frame["y"]) < 2 and abs(frame["nextY"]) < 2 for frame in frames), frames[:3]
     assert page.evaluate(QUEUE)["currentIndex"] == 1
     assert len(page.evaluate(WISHES)) == 1
 
@@ -172,7 +208,7 @@ def touch(browser, url, screenshots, errors):
     swipe(-132, 4)
     expect_rating(page, third, "neutral", "未评价")
     assert page.evaluate(QUEUE)["currentIndex"] == 2
-    swipe(0, 145)
+    swipe(20, 145, lead=(16, 0))
     expect_rating(page, second, "dislike", "不喜欢")
     swipe(-132, 4)
     expect_rating(page, third, "neutral", "未评价")
@@ -273,7 +309,7 @@ def main():
             touch(browser, args.url, args.screenshots, errors)
             last_card(browser, args.url, errors)
             assert not errors, errors
-    print("Passed: rate and advance, revisiting ratings, four-direction touch, wheel navigation, reload, image preload and boundaries.")
+    print("Passed: lateral exits, gesture axis locking, rating history, wheel navigation, reload, image preload and boundaries.")
 
 
 if __name__ == "__main__":

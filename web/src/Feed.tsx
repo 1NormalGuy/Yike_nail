@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
 import { Heart, PanelsTopLeft, RotateCcw, Shuffle, Sparkles } from 'lucide-react';
 import { getStored, setStored, wishKey, type Nail, type NailImage } from './data';
 import { FeedCard } from './FeedCard';
@@ -11,13 +11,19 @@ import {
 import { Brand, CloseButton, Dialog, ModeDock } from './ui';
 
 const HINT_KEY = 'yike-swipe-queue-hint-seen';
-const SLIDE_MS = 220;
+const ANIMATION_FALLBACK_MS = 380;
 const CARD_GAP = 6;
+const TAP_SLOP = 12;
+const AXIS_LOCK_DISTANCE = 28;
+const AXIS_DOMINANCE = 1.55;
 const WHEEL_IDLE_MS = 140;
 const WHEEL_THRESHOLD = 28;
 
 export interface FeedStart { nailId: string; imageId: string; token: number }
 export interface FeedSession { queue?: SwipeQueue }
+
+type Axis = 'x' | 'y';
+type Direction = -1 | 1;
 
 interface Gesture {
   pointer: number;
@@ -27,30 +33,29 @@ interface Gesture {
   horizontalThreshold: number;
   verticalThreshold: number;
   moved: boolean;
-  axis?: 'x' | 'y';
+  axis?: Axis;
 }
 
-interface Drag {
-  dx: number;
-  dy: number;
-  axis: 'x' | 'y';
-  slide?: -1 | 1;
-  nextKey?: string;
-}
+type CardAnimation =
+  | { phase: 'advance'; axis: Axis; direction: Direction; queue: SwipeQueue }
+  | { phase: 'return'; axis: Axis };
+
+type CardMotion = CardAnimation | { phase: 'drag'; axis: Axis; delta: number };
 
 interface WheelGesture {
   time: number;
   dx: number;
   dy: number;
-  axis?: Gesture['axis'];
+  axis?: Axis;
   stepped: boolean;
 }
 
 const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
 
-function dominantAxis(dx: number, dy: number): Gesture['axis'] {
-  if (Math.abs(dx) > Math.abs(dy) * 1.25) return 'x';
-  if (Math.abs(dy) > Math.abs(dx) * 1.35) return 'y';
+function dominantAxis(dx: number, dy: number): Axis | undefined {
+  const x = Math.abs(dx), y = Math.abs(dy);
+  if (x > AXIS_DOMINANCE * y) return 'x';
+  if (y > AXIS_DOMINANCE * x) return 'y';
 }
 
 function Recipe({ profile, onClose, onExplore, onReset }: {
@@ -89,7 +94,7 @@ export function Feed({ items, vision, wishes, feedback, onFeedback, onRate, sess
   const candidates = useMemo(() => buildClusterCandidates(items ?? [], vision), [items, vision]);
   const cards = useMemo(() => indexPhotos(candidates, vision), [candidates, vision]);
   const [queue, setQueue] = useState(() => session.queue ?? readSwipeQueue() ?? emptySwipeQueue());
-  const [drag, setDrag] = useState<Drag>();
+  const [motion, setMotion] = useState<CardMotion>();
   const [recipeOpen, setRecipeOpen] = useState(false);
   const [hint, setHint] = useState(() => !getStored(HINT_KEY, false));
   const [announcement, setAnnouncement] = useState('');
@@ -98,16 +103,18 @@ export function Feed({ items, vision, wishes, feedback, onFeedback, onRate, sess
   const gesture = useRef<Gesture | undefined>(undefined);
   const wheelGesture = useRef<WheelGesture | undefined>(undefined);
   const suppressClick = useRef(false);
-  const advancing = useRef(false);
-  const slideTimer = useRef<number | undefined>(undefined);
+  const animating = useRef(false);
+  const animationTimer = useRef<number | undefined>(undefined);
   const edgeTimer = useRef<number | undefined>(undefined);
   const shownAt = useRef(0);
   const currentKey = queue.keys[queue.currentIndex];
   const current = cards.get(currentKey);
   const previous = cards.get(queue.keys[queue.currentIndex - 1]);
   const profile = useMemo(() => feedback && tasteFromFeedback(feedback, cards), [feedback, cards]);
+  const drag = motion?.phase === 'drag' ? motion : undefined;
+  const animation = motion?.phase !== 'drag' ? motion : undefined;
   // A new rating can change the preview. Keep the preloaded destination through the slide.
-  const nextKey = drag?.nextKey ?? queue.keys[queue.currentIndex + 1];
+  const nextKey = (animation?.phase === 'advance' ? animation.queue : queue).keys[queue.currentIndex + 1];
   const upcoming = useMemo(() => cards.get(nextKey)
     ?? (current && profile && feedback ? previewNext(queue, candidates, cards, profile, feedback) : undefined),
   [nextKey, queue, cards, candidates, current, profile, feedback]);
@@ -123,7 +130,7 @@ export function Feed({ items, vision, wishes, feedback, onFeedback, onRate, sess
   }
 
   useLayoutEffect(() => {
-    if (!items || advancing.current) return;
+    if (!items || animating.current) return;
     let next = session.queue ?? queue;
     let preferences = feedback;
     if (!preferences) {
@@ -151,15 +158,15 @@ export function Feed({ items, vision, wishes, feedback, onFeedback, onRate, sess
     if (next.keys[next.currentIndex] !== currentKey && gesture.current) {
       gesture.current = undefined;
       suppressClick.current = true;
-      setDrag(undefined);
+      setMotion(undefined);
     }
     if (next !== queue || !session.queue) showQueue(next);
-  }, [items, cards, start?.token, feedback, drag?.slide]);
+  }, [items, cards, start?.token, feedback, motion?.phase]);
 
   useLayoutEffect(() => { shownAt.current = performance.now(); }, [currentKey]);
 
   useEffect(() => () => {
-    window.clearTimeout(slideTimer.current);
+    window.clearTimeout(animationTimer.current);
     window.clearTimeout(edgeTimer.current);
   }, []);
 
@@ -169,7 +176,7 @@ export function Feed({ items, vision, wishes, feedback, onFeedback, onRate, sess
     setStored(HINT_KEY, true);
   }
 
-  function announceEdge(offset: -1 | 1, ratingMessage?: string) {
+  function announceEdge(offset: Direction, ratingMessage?: string) {
     const text = offset < 0 ? '已经是第一张' : '已经是最后一张';
     setEdgeMessage(text);
     setAnnouncement(ratingMessage ? `${ratingMessage}。${text}` : text);
@@ -177,13 +184,34 @@ export function Feed({ items, vision, wishes, feedback, onFeedback, onRate, sess
     edgeTimer.current = window.setTimeout(() => setEdgeMessage(''), 1400);
   }
 
-  function step(offset: -1 | 1, ratingMessage?: string) {
-    if (advancing.current) return;
+  function finishAnimation(finished: CardAnimation) {
+    window.clearTimeout(animationTimer.current);
+    animating.current = false;
+    if (finished.phase === 'advance') setQueue(finished.queue);
+    setMotion(undefined);
+  }
+
+  function animate(next: CardAnimation) {
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      finishAnimation(next);
+      return;
+    }
+    animating.current = true;
+    setMotion(next);
+    animationTimer.current = window.setTimeout(() => finishAnimation(next), ANIMATION_FALLBACK_MS);
+  }
+
+  function returnCard() {
+    if (drag) animate({ phase: 'return', axis: drag.axis });
+  }
+
+  function step(offset: Direction, rating?: { direction: Direction; message: string }) {
+    if (animating.current) return;
     hideHint();
     const neighbor = offset === 1 ? upcoming : previous;
     if (!neighbor) {
-      setDrag(undefined);
-      announceEdge(offset, ratingMessage);
+      returnCard();
+      announceEdge(offset, rating?.message);
       return;
     }
     setEdgeMessage('');
@@ -194,20 +222,9 @@ export function Feed({ items, vision, wishes, feedback, onFeedback, onRate, sess
       keys: firstView ? [...queue.keys, wishKey(neighbor.nail, neighbor.image)] : queue.keys,
       exploreBoostSteps: firstView ? Math.max(0, queue.exploreBoostSteps - 1) : queue.exploreBoostSteps,
     };
-    setAnnouncement(ratingMessage ? `${ratingMessage}。${neighbor.nail.title}` : neighbor.nail.title);
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      setDrag(undefined);
-      showQueue(next);
-      return;
-    }
-    advancing.current = true;
+    setAnnouncement(rating ? `${rating.message}。${neighbor.nail.title}` : neighbor.nail.title);
     remember(next);
-    setDrag({ axis: 'y', dx: 0, dy: 0, slide: offset, nextKey: offset === 1 ? next.keys[currentIndex] : undefined });
-    slideTimer.current = window.setTimeout(() => {
-      advancing.current = false;
-      setQueue(next);
-      setDrag(undefined);
-    }, SLIDE_MS);
+    animate({ phase: 'advance', axis: rating ? 'x' : 'y', direction: rating?.direction ?? offset, queue: next });
   }
 
   const handleWheel = useEffectEvent((event: WheelEvent) => {
@@ -225,7 +242,7 @@ export function Feed({ items, vision, wishes, feedback, onFeedback, onRate, sess
     active.time = event.timeStamp;
     active.dx += event.deltaX * unit;
     active.dy += event.deltaY * unit;
-    if (!active.axis && Math.hypot(active.dx, active.dy) >= 12) active.axis = dominantAxis(active.dx, active.dy);
+    if (!active.axis && Math.hypot(active.dx, active.dy) >= TAP_SLOP) active.axis = dominantAxis(active.dx, active.dy);
     if (active.axis !== 'y') return;
     event.preventDefault();
     if (active.stepped || Math.abs(active.dy) < WHEEL_THRESHOLD) return;
@@ -242,19 +259,19 @@ export function Feed({ items, vision, wishes, feedback, onFeedback, onRate, sess
   }, []);
 
   function rate(action: RatedAction) {
-    if (!current || advancing.current) return;
+    if (!current || animating.current) return;
     const result = onRate(currentKey, action, performance.now() - shownAt.current);
     if (!result) {
-      setDrag(undefined);
+      returnCard();
       return;
     }
     const message = result === 'like' ? '已喜欢' : result === 'dislike' ? '已标为不喜欢'
       : action === 'like' ? '已取消喜欢' : '已取消不喜欢';
-    step(1, message);
+    step(1, { direction: action === 'like' ? 1 : -1, message });
   }
 
   function begin(event: PointerEvent<HTMLButtonElement>) {
-    if (event.button !== 0 || !event.isPrimary || advancing.current) return;
+    if (event.button !== 0 || !event.isPrimary || animating.current) return;
     suppressClick.current = false;
     if (event.clientX < 20 || event.clientX > window.innerWidth - 20) return;
     const bounds = event.currentTarget.getBoundingClientRect();
@@ -269,14 +286,16 @@ export function Feed({ items, vision, wishes, feedback, onFeedback, onRate, sess
     const active = gesture.current;
     if (!active || active.pointer !== event.pointerId) return;
     const dx = event.clientX - active.x, dy = event.clientY - active.y;
-    if (!active.axis && Math.hypot(dx, dy) >= 12) {
-      active.moved = true;
+    const distance = Math.hypot(dx, dy);
+    if (distance >= TAP_SLOP) active.moved = true;
+    if (!active.axis && distance >= AXIS_LOCK_DISTANCE) {
       active.axis = dominantAxis(dx, dy);
       if (active.axis) event.currentTarget.setPointerCapture(event.pointerId);
     }
     if (!active.axis) return;
     const atEdge = active.axis === 'y' && (dy > 0 ? !previous : !upcoming);
-    setDrag({ dx, dy: atEdge ? clamp(dy * 0.22, -30, 30) : dy, axis: active.axis });
+    const delta = active.axis === 'x' ? dx : dy;
+    setMotion({ phase: 'drag', axis: active.axis, delta: atEdge ? clamp(delta * 0.22, -30, 30) : delta });
   }
 
   function end(event: PointerEvent<HTMLButtonElement>, cancelled = false) {
@@ -285,46 +304,55 @@ export function Feed({ items, vision, wishes, feedback, onFeedback, onRate, sess
     gesture.current = undefined;
     const dx = event.clientX - active.x, dy = event.clientY - active.y;
     const horizontal = Math.abs(dx), vertical = Math.abs(dy);
-    suppressClick.current = cancelled || active.moved || Math.hypot(dx, dy) >= 12;
-    if (!cancelled && active.axis) {
+    suppressClick.current = cancelled || active.moved || Math.hypot(dx, dy) >= TAP_SLOP;
+    if (!cancelled && active.axis && active.axis === dominantAxis(dx, dy)) {
       const duration = Math.max(1, performance.now() - active.time);
-      if (active.axis === 'x' && horizontal > vertical * 1.25 && (horizontal >= active.horizontalThreshold
+      if (active.axis === 'x' && (horizontal >= active.horizontalThreshold
         || (horizontal >= 42 && duration < 260 && horizontal / duration >= 0.55))) {
         rate(dx > 0 ? 'like' : 'dislike');
         return;
       }
-      if (active.axis === 'y' && vertical > horizontal * 1.35
-        && (vertical >= active.verticalThreshold || (vertical >= 42 && duration < 240))) {
+      if (active.axis === 'y' && (vertical >= active.verticalThreshold || (vertical >= 42 && duration < 240))) {
         step(dy < 0 ? 1 : -1);
         return;
       }
     }
-    setDrag(undefined);
+    returnCard();
   }
 
   function open() {
-    if (!current || advancing.current) return;
+    if (!current || animating.current) return;
     hideHint();
     onOpen(current.nail, current.image);
   }
 
-  function cardTransform(position: -1 | 0 | 1) {
-    if (position === 0 && drag?.axis === 'x') {
-      const rotation = clamp(drag.dx * 0.045, -12, 12);
-      return `translate3d(${drag.dx}px,${drag.dy * 0.16}px,0) rotate(${rotation}deg)`;
+  function cardStyle(position: -1 | 0 | 1): CSSProperties {
+    if (motion?.axis === 'x') {
+      const delta = drag?.delta ?? 0;
+      if (position === 0) {
+        const distance = motion.phase === 'advance'
+          ? `calc(${motion.direction} * (100% + 12vh))` : `${delta}px`;
+        const rotation = motion.phase === 'advance' ? motion.direction * 12 : clamp(delta * 0.045, -12, 12);
+        return { transform: `translate3d(${distance},0,0) rotate(${rotation}deg)` };
+      }
+      if (position === 1) {
+        const reveal = motion.phase === 'advance' ? 1 : clamp(Math.abs(delta) / 140, 0, 1);
+        return { transform: `scale(${0.97 + reveal * 0.03})`, opacity: 0.86 + reveal * 0.14 };
+      }
     }
-    const relative = position - (drag?.slide ?? 0);
-    const delta = drag?.axis === 'y' ? drag.dy : 0;
-    return `translate3d(0,calc(${relative * 100}% + ${relative * CARD_GAP + delta}px),0)`;
+    const slide = animation?.phase === 'advance' && animation.axis === 'y' ? animation.direction : 0;
+    const relative = position - slide;
+    const delta = drag?.axis === 'y' ? drag.delta : 0;
+    return { transform: `translate3d(0,calc(${relative * 100}% + ${relative * CARD_GAP + delta}px),0)` };
   }
 
   const currentRating = ratingFor(feedback, currentKey);
-  const swipeAction: RatedAction | undefined = drag?.axis === 'x' && Math.abs(drag.dx) > 20
-    ? drag.dx > 0 ? 'like' : 'dislike'
+  const swipeAction: RatedAction | undefined = drag?.axis === 'x' && Math.abs(drag.delta) > 20
+    ? drag.delta > 0 ? 'like' : 'dislike'
     : undefined;
   const stamp = swipeAction && drag ? {
     action: swipeAction, cancel: swipeAction === currentRating,
-    opacity: clamp((Math.abs(drag.dx) - 20) / 65, 0, 1),
+    opacity: clamp((Math.abs(drag.delta) - 20) / 65, 0, 1),
   } : undefined;
   const steps = profile?.effectiveSteps ?? 0;
   const preferredColor = profile && steps >= 6 ? tasteRecipe(profile).topColors[0] : undefined;
@@ -334,7 +362,7 @@ export function Feed({ items, vision, wishes, feedback, onFeedback, onRate, sess
     <header className="feed-topbar">
       <Brand />
       <div className="feed-tools">
-        <button type="button" className="button taste-toggle" aria-label="审美配方" disabled={!profile || Boolean(drag?.slide)}
+        <button type="button" className="button taste-toggle" aria-label="审美配方" disabled={!profile || Boolean(animation)}
           onClick={() => { hideHint(); setRecipeOpen(true); }}>
           <Sparkles size={16} /><span>{preferredColor || '审美配方'}</span>{steps < 6 && <small className="mono">{steps}/6</small>}
         </button>
@@ -347,13 +375,19 @@ export function Feed({ items, vision, wishes, feedback, onFeedback, onRate, sess
 
     <main className="swipe-stage" aria-label="随心选" data-current-index={queue.currentIndex}>
       {current ? <>
-        <div className="swipe-stack" data-sliding={Boolean(drag?.slide) || undefined}>
+        <div className="swipe-stack" data-sliding={Boolean(animation) || undefined}
+          onTransitionEnd={event => {
+            if (animation && animating.current && event.propertyName === 'transform'
+              && event.target instanceof HTMLElement && event.target.matches('.swipe-card[data-position="0"]')) {
+              finishAnimation(animation);
+            }
+          }}>
           {visibleCards.map(([position, card]) => {
             if (!card) return null;
             const key = wishKey(card.nail, card.image);
             return <FeedCard key={key} card={card} position={position} vocab={vision?.vocab} rating={ratingFor(feedback, key)}
-              stamp={position === 0 ? stamp : undefined} style={{ transform: cardTransform(position) }}
-              dragging={Boolean(drag && !drag.slide)} onOpen={open}
+              stamp={position === 0 ? stamp : undefined} style={cardStyle(position)}
+              dragging={Boolean(drag)} onOpen={open}
               surface={position === 0 ? {
                 onPointerDown: begin, onPointerMove: move, onPointerUp: end,
                 onPointerCancel: event => end(event, true),

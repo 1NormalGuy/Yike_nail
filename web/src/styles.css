@@ -330,11 +330,10 @@ button.pill:hover { border-color: var(--border-mist); color: var(--ink-primary);
   position: absolute; inset: 0; display: grid; grid-template-rows: minmax(0, 1fr) auto;
   background: #30231e; border-radius: var(--radius-lg); padding: 6px; gap: 8px;
   box-shadow: 0 2px 6px rgb(0 0 0 / 18%), 0 16px 50px -12px rgb(0 0 0 / 42%);
-  transition: transform 200ms var(--ease);
 }
 .swipe-card[data-position="0"] { z-index: 2; }
 .swipe-card:not([data-position="0"]), .swipe-stack[data-sliding] .swipe-card { pointer-events: none; }
-.swipe-card[data-dragging] { transition: none; }
+.swipe-stack[data-sliding] .swipe-card { transition: transform 240ms var(--ease), opacity 240ms ease-out; }
 .swipe-media {
   position: relative; min-height: 0; overflow: clip; border-radius: var(--radius-md); background: #211916;
   outline: 1px solid rgb(255 255 255 / 10%); outline-offset: -1px;
@@ -356,6 +355,7 @@ button.pill:hover { border-color: var(--border-mist); color: var(--ink-primary);
   pointer-events: auto; min-height: 44px; font-size: 12px; background: rgb(38 29 25 / 88%);
   color: var(--stage-ink); border: 1px solid rgb(255 255 255 / 20%); backdrop-filter: blur(10px);
 }
+.swipe-stack[data-sliding] .swipe-source :is(.button, .icon-button) { pointer-events: none; }
 .swipe-source :is(.button, .icon-button):hover { background: #45332c; }
 .swipe-rating {
   position: absolute; inset: 10px auto auto 10px; display: inline-flex; align-items: center; gap: 4px;
@@ -472,7 +472,7 @@ button.pill:hover { border-color: var(--border-mist); color: var(--ink-primary);
   *, *::before, *::after { scroll-behavior: auto !important; }
   .nail-card, .nail-card:hover { transform: none; transition-property: box-shadow; }
   .detail-dialog .dialog-inner { animation: none; }
-  .swipe-card { transition: none; }
+  .swipe-stack[data-sliding] .swipe-card { transition: none; }
   .swipe-card[data-position="0"] { transform: none !important; }
   .swipe-card:not([data-position="0"]) { visibility: hidden; }
 }
