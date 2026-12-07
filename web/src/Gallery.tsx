@@ -1,41 +1,24 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { ChevronDown, Heart, Images, PanelsTopLeft, Play, Search, SlidersHorizontal, X } from 'lucide-react';
 import {
-  dimensions, emptyFilters, filtersFromUrl, getStored, imageId, matchesNail, readData,
-  setStored, toggleValue, updateUrl, wishedByStudio, wishKey, wordCount, writeFilters,
+  dimensions, emptyFilters, matchesNail, toggleValue, wishedByStudio, wishKey, wordCount,
   type Catalog, type Dimension, type Filters, type Library, type Nail, type NailImage,
 } from './data';
 import { Brand, EmptyArt, ModeDock, Palette, Photo, SourceLink, TagOptions, WishButton } from './ui';
-import { Detail } from './Detail';
-import { Feed } from './Feed';
 
-const WISH_KEY = 'yike-photo-wishes-v2';
-const LEGACY_WISH_KEY = 'yike-wishes-v1';
 const FIRST_CARD_KEY = 'yike-gallery-first-card';
-const FIRST_NOTE_KEY = 'yike-feed-first-note';
 const PAGE_SIZE = 30;
 
-type GalleryView = 'gallery' | 'detail' | 'feed';
-
-interface GalleryEntry {
-  parent?: 'gallery' | 'detail';
-  gallerySteps?: number;
-  list?: { scroll: number; limit: number; expanded: boolean };
+export interface GalleryListState {
+  scroll: number;
+  limit: number;
+  expanded: boolean;
 }
 
-function galleryEntry(): GalleryEntry {
-  return history.state?.yikeGallery ?? {};
-}
-
-function galleryState(entry: GalleryEntry) {
-  return { ...history.state, yikeGallery: entry };
-}
-
-function newGalleryOrder() {
-  const order = { seed: Math.floor(Math.random() * 0x1_0000_0000), previousCard: '', previousNote: '' };
+export function newGalleryOrder() {
+  const order = { seed: Math.floor(Math.random() * 0x1_0000_0000), previousCard: '' };
   try {
     order.previousCard = sessionStorage.getItem(FIRST_CARD_KEY) ?? '';
-    order.previousNote = sessionStorage.getItem(FIRST_NOTE_KEY) ?? '';
   } catch {
     // The seeded order also works when session storage is unavailable.
   }
@@ -49,24 +32,6 @@ function shuffleRank(key: string, seed: number, previousFirst: string) {
     hash = Math.imul(hash ^ key.charCodeAt(index), 0x01000193);
   }
   return Math.imul(hash ^ (hash >>> 16), 0x85ebca6b) >>> 0;
-}
-
-function migrateWishes(items: Nail[]) {
-  const previous = getStored<string[]>(LEGACY_WISH_KEY, []);
-  const wishes = getStored<string[]>(WISH_KEY, []);
-  if (!previous.length) return wishes;
-  const migrated = new Set<string>();
-  const next = new Set(wishes);
-  for (const nail of items) {
-    if (previous.includes(nail.id) && nail.images[0]) {
-      next.add(wishKey(nail, nail.images[0]));
-      migrated.add(nail.id);
-    }
-  }
-  if (migrated.size && setStored(WISH_KEY, [...next])) {
-    setStored(LEGACY_WISH_KEY, previous.filter(id => !migrated.has(id)));
-  }
-  return [...next];
 }
 
 function NailCard({ nail, image, wished, onWish, onOpen, eager, showSource }: {
@@ -113,140 +78,51 @@ function Skeleton() {
   </div>;
 }
 
-function readLocation() {
-  const params = new URLSearchParams(location.search);
-  const startId = params.get('nail') ?? '';
-  const mode = params.get('mode');
-  const view: GalleryView = mode === 'feed' ? 'feed' : mode === 'detail' && startId ? 'detail' : 'gallery';
-  return { filters: filtersFromUrl(params), view, startId, startImage: params.get('photo') ?? '' };
-}
-
-export function Gallery() {
-  const [locationState, setLocationState] = useState(readLocation);
-  const { filters, view, startId, startImage } = locationState;
-  const playing = view === 'feed';
-  const [galleryOrder] = useState(newGalleryOrder);
-  const [data, setData] = useState<{ library: Library; catalog: Catalog }>();
-  const [error, setError] = useState(false);
-  const [attempt, setAttempt] = useState(0);
-  const [expanded, setExpanded] = useState(false);
-  const [wishes, setWishes] = useState(() => getStored<string[]>(WISH_KEY, []));
-  const [notice, setNotice] = useState('');
-  const [limit, setLimit] = useState(PAGE_SIZE);
+export function Gallery({ data, error, onRetry, filters, wishes, galleryOrder, list, onFilters, onOpen, onWish,
+  onFeed, onRememberList }: {
+  data?: { library: Library; catalog: Catalog }; error: boolean; onRetry: () => void;
+  filters: Filters; wishes: Set<string>; galleryOrder: ReturnType<typeof newGalleryOrder>; list?: GalleryListState;
+  onFilters: (filters: Filters) => void; onOpen: (nail: Nail, image: NailImage) => void;
+  onWish: (nail: Nail, image: NailImage) => void; onFeed: () => void;
+  onRememberList: (list: GalleryListState) => void;
+}) {
+  const [expanded, setExpanded] = useState(Boolean(list?.expanded));
+  const [limit, setLimit] = useState(list?.limit ?? PAGE_SIZE);
   const sentinel = useRef<HTMLDivElement>(null);
-  const filterToggle = useRef<HTMLButtonElement>(null);
-  const returning = useRef(false);
-  const restoreScroll = useRef<number | undefined>(undefined);
-  const focusFilters = useRef(false);
-
-  function syncLocation() {
-    returning.current = false;
-    const next = readLocation();
-    setLocationState(next);
-    if (next.view !== 'gallery') return;
-    const list = galleryEntry().list;
-    setLimit(list?.limit ?? PAGE_SIZE);
-    setExpanded(focusFilters.current || Boolean(list?.expanded));
-    restoreScroll.current = list?.scroll;
-  }
-
-  useEffect(() => {
-    const syncStorage = (event: StorageEvent) => {
-      if (event.key === WISH_KEY) setWishes(getStored<string[]>(WISH_KEY, []));
-    };
-    const restoration = history.scrollRestoration;
-    history.scrollRestoration = 'manual';
-    window.addEventListener('popstate', syncLocation);
-    window.addEventListener('storage', syncStorage);
-    return () => {
-      history.scrollRestoration = restoration;
-      window.removeEventListener('popstate', syncLocation);
-      window.removeEventListener('storage', syncStorage);
-    };
-  }, []);
+  const restoreScroll = useRef(list?.scroll ?? 0);
+  const restored = useRef(false);
 
   useLayoutEffect(() => {
-    if (locationState.view !== 'gallery' || !data || (restoreScroll.current === undefined && !focusFilters.current)) return;
+    if (!data || restored.current) return;
     const frame = window.requestAnimationFrame(() => {
-      if (restoreScroll.current !== undefined) {
-        window.scrollTo({ top: restoreScroll.current, behavior: 'instant' });
-        restoreScroll.current = undefined;
-      }
-      if (focusFilters.current) {
-        focusFilters.current = false;
-        filterToggle.current?.focus();
-      }
+      window.scrollTo({ top: restoreScroll.current, behavior: 'instant' });
+      restored.current = true;
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [locationState, data, limit]);
-
-  useEffect(() => {
-    const request = new AbortController();
-    const { signal } = request;
-    let catalog: Catalog | undefined;
-    let loading = false;
-    async function refresh() {
-      if (loading || signal.aborted) return;
-      loading = true;
-      try {
-        const [library, nextCatalog] = await Promise.all([
-          readData<Library>('nails', signal), catalog ?? readData<Catalog>('taxonomy', signal),
-        ]);
-        if (signal.aborted) return;
-        if (!catalog) setWishes(migrateWishes(library.items));
-        catalog = nextCatalog;
-        setData(current => current?.library.updatedAt === library.updatedAt ? current : { library, catalog: nextCatalog });
-        setError(false);
-      } catch {
-        if (!signal.aborted && !catalog) setError(true);
-      } finally {
-        loading = false;
-      }
-    }
-    void refresh();
-    const timer = __STUDIO__ ? window.setInterval(() => {
-      if (!document.hidden) void refresh();
-    }, 5000) : undefined;
-    return () => {
-      request.abort();
-      window.clearInterval(timer);
-    };
-  }, [attempt]);
+  }, [data]);
 
   const items = data?.library.items;
-  const detailNail = view === 'detail' ? items?.find(nail => nail.id === startId) : undefined;
-  const detailImage = detailNail?.images.find(image => imageId(image) === startImage) ?? detailNail?.images[0];
-  const savedWishes = useMemo(() => new Set(wishes), [wishes]);
-  const wished = (nail: Nail, image: NailImage) => wishedByStudio(nail, image) || savedWishes.has(wishKey(nail, image));
+  const wished = (nail: Nail, image: NailImage) => wishedByStudio(nail, image) || wishes.has(wishKey(nail, image));
   const results = useMemo(() => (items ?? []).filter(nail => matchesNail(nail, filters))
     .map(nail => ({ nail, images: filters.wish
-      ? nail.images.filter(image => wishedByStudio(nail, image) || savedWishes.has(wishKey(nail, image)))
+      ? nail.images.filter(image => wishedByStudio(nail, image) || wishes.has(wishKey(nail, image)))
       : nail.images }))
-    .filter(entry => entry.images.length), [items, filters, savedWishes]);
+    .filter(entry => entry.images.length), [items, filters, wishes]);
   const cards = useMemo(() => results.flatMap(({ nail, images }) =>
     (filters.wish ? images : images.slice(0, 1)).map(image => {
       const key = wishKey(nail, image);
       const rank = shuffleRank(key, galleryOrder.seed, galleryOrder.previousCard);
       return { nail, image, key, rank };
     })).sort((first, second) => first.rank - second.rank), [results, filters.wish, galleryOrder]);
-  const feedEntries = useMemo(() => results.map(entry => {
-    const id = entry.nail.id;
-    const rank = id === startId ? -1 : shuffleRank(id, galleryOrder.seed, galleryOrder.previousNote);
-    return { entry, rank };
-  }).sort((first, second) => first.rank - second.rank).map(({ entry }) => entry), [results, galleryOrder, startId]);
-
   const firstCard = cards[0]?.key;
-  const firstNote = feedEntries[0]?.nail.id;
   useEffect(() => {
-    if (playing && startId) return;
-    const first = playing ? firstNote : firstCard;
-    if (!first) return;
+    if (!firstCard) return;
     try {
-      sessionStorage.setItem(playing ? FIRST_NOTE_KEY : FIRST_CARD_KEY, first);
+      sessionStorage.setItem(FIRST_CARD_KEY, firstCard);
     } catch {
       // Browsing does not depend on saving the previous first item.
     }
-  }, [firstCard, firstNote, playing, startId]);
+  }, [firstCard]);
 
   useEffect(() => {
     const tail = sentinel.current;
@@ -258,85 +134,19 @@ export function Gallery() {
     return () => observer.disconnect();
   }, [limit, cards.length]);
 
-  useEffect(() => {
-    if (!notice) return;
-    const timeout = window.setTimeout(() => setNotice(''), 2400);
-    return () => window.clearTimeout(timeout);
-  }, [notice]);
-
   function apply(next: Filters) {
-    updateUrl(params => writeFilters(params, next), true);
-    setLocationState(readLocation());
+    onFilters(next);
     setLimit(PAGE_SIZE);
   }
 
-  function openView(next: 'detail' | 'feed', id = '', photo = '', includeUnwished = false) {
-    if (returning.current || view === 'feed' || view === next) return;
-    if (view === 'gallery') {
-      history.replaceState(galleryState({ list: { scroll: window.scrollY, limit, expanded } }), '');
-    }
-    const previousSteps = galleryEntry().gallerySteps;
-    const gallerySteps = view === 'gallery' ? 1 : previousSteps ? previousSteps + 1 : undefined;
-    updateUrl(params => {
-      params.set('mode', next);
-      if (id) params.set('nail', id);
-      else params.delete('nail');
-      if (photo) params.set('photo', photo);
-      else params.delete('photo');
-      if (includeUnwished) params.delete('wish');
-    }, false, galleryState({ parent: view, gallerySteps }));
-    setLocationState(readLocation());
+  function rememberList() {
+    onRememberList({ scroll: window.scrollY, limit, expanded });
   }
-
-  function rememberDetailPhoto(image: NailImage) {
-    if (readLocation().view === 'detail') updateUrl(params => params.set('photo', imageId(image)), true);
-  }
-
-  function returnToGallery(showFilters = false) {
-    if (returning.current) return;
-    focusFilters.current = showFilters;
-    const steps = galleryEntry().gallerySteps;
-    if (steps) {
-      returning.current = true;
-      history.go(-steps);
-      return;
-    }
-    updateUrl(params => {
-      params.delete('mode');
-      params.delete('nail');
-      params.delete('photo');
-    }, true, galleryState({}));
-    syncLocation();
-  }
-
-  function returnToParent() {
-    if (returning.current) return;
-    if (galleryEntry().parent) {
-      returning.current = true;
-      history.back();
-    } else returnToGallery();
-  }
-
-  useEffect(() => {
-    if (view === 'detail' && data && !detailImage) returnToGallery();
-  }, [view, data, detailImage]);
 
   function changeTag(key: Dimension, tag: string) {
     const values = filters.taxonomy[key];
     const next = toggleValue(values, tag);
     apply({ ...filters, taxonomy: { ...filters.taxonomy, [key]: next } });
-  }
-
-  function toggleWish(nail: Nail, image: NailImage) {
-    if (wishedByStudio(nail, image)) {
-      setNotice('馆主已将这张图加入想做');
-      return;
-    }
-    const key = wishKey(nail, image);
-    const next = toggleValue(wishes, key);
-    const saved = setStored(WISH_KEY, next);
-    setWishes(next);
-    setNotice(saved ? (next.includes(key) ? '这张图已加入想做' : '已取消这张图的想做') : '浏览器暂时无法保存想做记录');
   }
 
   const selected = dimensions.flatMap(key => filters.taxonomy[key].map(tag => ({ key, tag })));
@@ -374,7 +184,7 @@ export function Gallery() {
       {data && <>
         <section className="filters" aria-label="筛选美甲">
           <div className="filter-main">
-            <button type="button" className="button more-filters" ref={filterToggle} aria-expanded={expanded}
+            <button type="button" className="button more-filters" aria-expanded={expanded}
               aria-controls="more-filters" aria-label={filterCount ? `筛选，已选 ${filterCount} 项` : '筛选'}
               onClick={() => setExpanded(!expanded)}>
               <SlidersHorizontal size={16} /> <span>筛选{filterCount ? ` · ${filterCount}` : ''}</span>
@@ -400,7 +210,7 @@ export function Gallery() {
           <div className="masonry" aria-label="美甲款式">
             {cards.slice(0, limit).map(({ nail, image, key }, index) => <NailCard key={key}
               nail={nail} image={image} wished={wished(nail, image)} showSource={filters.wish}
-              onWish={() => toggleWish(nail, image)} onOpen={() => openView('detail', nail.id, imageId(image))} eager={index < 5} />)}
+              onWish={() => onWish(nail, image)} onOpen={() => { rememberList(); onOpen(nail, image); }} eager={index < 5} />)}
           </div>
           {limit < cards.length && <div ref={sentinel} className="load-more">
             <button type="button" className="button" onClick={() => setLimit(limit + PAGE_SIZE)}>加载更多</button>
@@ -414,20 +224,10 @@ export function Gallery() {
 
       {!data && (error ? <div className="empty">
         <EmptyArt /><h2>加载失败</h2><button type="button" className="button"
-          onClick={() => { setError(false); setAttempt(attempt + 1); }}>重试</button>
+          onClick={onRetry}>重试</button>
       </div> : <Skeleton />)}
     </main>
 
-    <ModeDock playing={false} onChange={() => openView('feed')} />
-    {detailNail && detailImage && <Detail key={detailNail.id} nail={detailNail} startImage={detailImage}
-      isWished={image => wished(detailNail, image)} onImageChange={rememberDetailPhoto}
-      onClose={returnToParent} onWish={image => toggleWish(detailNail, image)}
-      onPlay={image => {
-        rememberDetailPhoto(image);
-        openView('feed', detailNail.id, imageId(image), filters.wish && !wished(detailNail, image));
-      }} />}
-    {playing && data && <Feed key={`${startId}:${startImage}`} entries={feedEntries} startId={startId} startImage={startImage} wishes={savedWishes}
-      notice={notice} onWish={toggleWish} onClose={returnToParent} onGallery={() => returnToGallery()} onFilter={() => returnToGallery(true)} />}
-    {!playing && <div className="toast-region gallery-toast" role="status">{notice && <div className="toast">{notice}</div>}</div>}
+    <ModeDock playing={false} onChange={() => { rememberList(); onFeed(); }} />
   </>;
 }

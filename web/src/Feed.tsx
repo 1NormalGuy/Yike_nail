@@ -1,301 +1,390 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
-import { imageId, wishedByStudio, wishKey, type Nail, type NailImage, type NailSelection } from './data';
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
+import { Heart, PanelsTopLeft, RotateCcw, Shuffle, Sparkles } from 'lucide-react';
+import { getStored, setStored, wishKey, type Nail, type NailImage } from './data';
 import { FeedCard } from './FeedCard';
-import { Dialog, EmptyArt, ModeDock } from './ui';
+import { buildClusterCandidates, tasteRecipe, type RatedAction, type TasteProfileState, type VisionIndex } from './recommend';
+import {
+  emptySwipeFeedback, emptySwipeQueue, indexPhotos, initializeSwipe, previewNext, ratingFor,
+  readSwipeQueue, reconcileSwipeQueue, SWIPE_QUEUE_KEY, tasteFromFeedback,
+  type CardRating, type SwipeFeedback, type SwipeQueue,
+} from './swipe';
+import { Brand, CloseButton, Dialog, ModeDock } from './ui';
 
-function clampIndex(index: number, count: number) {
-  return Math.max(0, Math.min(index, count - 1));
-}
+const HINT_KEY = 'yike-swipe-queue-hint-seen';
+const SLIDE_MS = 220;
+const CARD_GAP = 6;
+const WHEEL_IDLE_MS = 140;
+const WHEEL_THRESHOLD = 28;
 
-function scrollBehavior(): ScrollBehavior {
-  return matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
-}
-
-function movePicture(track: HTMLElement, index: number) {
-  track.scrollTo({ left: clampIndex(index, track.childElementCount) * track.clientWidth, behavior: scrollBehavior() });
-}
-
-function canScrollBody(target: EventTarget | null, direction: number) {
-  const body = target instanceof Element ? target.closest<HTMLElement>('.feed-body') : null;
-  return body && (direction < 0 ? body.scrollTop > 0 : body.scrollTop + body.clientHeight < body.scrollHeight - 1);
-}
-
-type Axis = 'horizontal' | 'vertical';
-
-function swipeAxis(dx: number, dy: number): Axis | undefined {
-  const x = Math.abs(dx);
-  const y = Math.abs(dy);
-  if (Math.max(x, y) < 20) return;
-  if (x >= y * 1.4) return 'horizontal';
-  if (y >= x * 1.4) return 'vertical';
-}
-
-interface Drag {
-  scroller: HTMLElement;
-  offset: number;
-  size: number;
-  index: number;
-}
+export interface FeedStart { nailId: string; imageId: string; token: number }
+export interface FeedSession { queue?: SwipeQueue }
 
 interface Gesture {
   pointer: number;
   x: number;
   y: number;
   time: number;
-  track?: HTMLElement;
-  body: HTMLElement | null;
-  imageTap: boolean;
-  axis?: Axis;
-  drag?: Drag;
-  canceled?: boolean;
+  horizontalThreshold: number;
+  verticalThreshold: number;
+  moved: boolean;
+  axis?: 'x' | 'y';
 }
 
-export function Feed({ entries, startId, startImage, wishes, notice, onWish, onClose, onGallery, onFilter }: {
-  entries: NailSelection[]; startId: string; startImage: string; wishes: Set<string>; notice: string;
-  onWish: (nail: Nail, image: NailImage) => void; onClose: () => void; onGallery: () => void; onFilter: () => void;
+interface Drag {
+  dx: number;
+  dy: number;
+  axis: 'x' | 'y';
+  slide?: -1 | 1;
+  nextKey?: string;
+}
+
+interface WheelGesture {
+  time: number;
+  dx: number;
+  dy: number;
+  axis?: Gesture['axis'];
+  stepped: boolean;
+}
+
+const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
+
+function dominantAxis(dx: number, dy: number): Gesture['axis'] {
+  if (Math.abs(dx) > Math.abs(dy) * 1.25) return 'x';
+  if (Math.abs(dy) > Math.abs(dx) * 1.35) return 'y';
+}
+
+function Recipe({ profile, onClose, onExplore, onReset }: {
+  profile: TasteProfileState; onClose: () => void; onExplore: () => void; onReset: () => void;
 }) {
-  const [position, setPosition] = useState({ id: startId, index: 0, end: false });
-  const [slides, setSlides] = useState<Record<string, string>>(() => startId && startImage ? { [startId]: startImage } : {});
-  const exact = entries.findIndex(({ nail }) => nail.id === position.id);
-  const index = position.end ? entries.length : exact >= 0 ? exact : clampIndex(position.index, entries.length);
-  const current = entries[index];
-  const viewport = useRef<HTMLDivElement>(null);
-  const indexRef = useRef(index);
-  const gesture = useRef<Gesture>(undefined);
-  const skipClick = useRef(false);
-  const tap = useRef<{ track: HTMLElement; timeout: number }>(undefined);
-  indexRef.current = index;
-
-  function pictureIndex(entry: NailSelection) {
-    return Math.max(0, entry.images.findIndex(image => imageId(image) === slides[entry.nail.id]));
-  }
-
-  const image = current?.images[pictureIndex(current)];
-  const notePicture = current && image ? current.nail.images.indexOf(image) + 1 : 0;
-
-  useLayoutEffect(() => {
-    const view = viewport.current;
-    if (!view) return;
-    let height = 0;
-    const align = () => {
-      if (!view.clientHeight || view.clientHeight === height) return;
-      height = view.clientHeight;
-      view.scrollTop = height * indexRef.current;
-      if (!view.dataset.ready) {
-        view.dataset.ready = 'true';
-        view.focus({ preventScroll: true });
-      }
-    };
-    align();
-    const observer = new ResizeObserver(align);
-    observer.observe(view);
-    return () => observer.disconnect();
-  }, [entries]);
-
-  useEffect(() => {
-    const view = viewport.current;
-    if (!view) return;
-    let wheel: { time: number; x: number; y: number; axis?: Axis; moved: boolean } = { time: -Infinity, x: 0, y: 0, moved: false };
-    function onWheel(event: WheelEvent) {
-      if (!view || event.ctrlKey || event.metaKey || (!event.deltaX && !event.deltaY)) return;
-      if (event.timeStamp - wheel.time > 140) {
-        wheel = { time: event.timeStamp, x: 0, y: 0, moved: false };
-      }
-      wheel.time = event.timeStamp;
-      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? view.clientHeight : 1;
-      wheel.x += event.deltaX * unit;
-      wheel.y += event.deltaY * unit;
-      wheel.axis ??= swipeAxis(wheel.x, wheel.y);
-      if (wheel.axis === 'vertical' && !wheel.moved && canScrollBody(event.target, event.deltaY)) {
-        wheel.x = wheel.y = 0;
-        return;
-      }
-      event.preventDefault();
-      const amount = wheel.axis === 'horizontal' ? wheel.x : wheel.y;
-      if (!wheel.axis || wheel.moved || Math.abs(amount) < 28) return;
-      wheel.moved = true;
-      const direction = Math.sign(amount);
-      if (wheel.axis === 'horizontal') {
-        const track = activeTrack();
-        if (track?.clientWidth) movePicture(track, Math.round(track.scrollLeft / track.clientWidth) + direction);
-      } else {
-        const next = clampIndex(indexRef.current + direction, entries.length + 1);
-        view.scrollTo({ top: next * view.clientHeight, behavior: scrollBehavior() });
-      }
-    }
-    view.addEventListener('wheel', onWheel, { passive: false });
-    return () => view.removeEventListener('wheel', onWheel);
-  }, [entries.length]);
-
-  useEffect(() => () => window.clearTimeout(tap.current?.timeout), []);
-
-  function activeTrack() {
-    return viewport.current?.querySelector<HTMLElement>('[data-active="true"] .feed-pictures') ?? undefined;
-  }
-
-  function cancelTap() {
-    window.clearTimeout(tap.current?.timeout);
-    tap.current = undefined;
-  }
-
-  function updatePosition() {
-    const view = viewport.current;
-    if (!view?.clientHeight) return;
-    const next = clampIndex(Math.round(view.scrollTop / view.clientHeight), entries.length + 1);
-    if (next === indexRef.current) return;
-    indexRef.current = next;
-    cancelTap();
-    setPosition({ id: entries[next]?.nail.id ?? '', index: next, end: next === entries.length });
-  }
-
-  function jump(next: number) {
-    const view = viewport.current;
-    if (!view) return;
-    const destination = clampIndex(next, entries.length + 1);
-    view.scrollTo({ top: destination * view.clientHeight,
-      behavior: Math.abs(destination - index) <= 1 ? scrollBehavior() : 'instant' });
-  }
-
-  function like() {
-    if (current && image && !wishedByStudio(current.nail, image) && !wishes.has(wishKey(current.nail, image))) {
-      onWish(current.nail, image);
-    }
-  }
-
-  function beginGesture(event: PointerEvent<HTMLDivElement>) {
-    if (!event.isPrimary) {
-      if (event.pointerType === 'touch' && gesture.current) {
-        gesture.current.canceled = true;
-        skipClick.current = true;
-        cancelTap();
-      }
-      return;
-    }
-    if (event.button !== 0) return;
-    skipClick.current = false;
-    const track = activeTrack();
-    gesture.current = {
-      pointer: event.pointerId, x: event.clientX, y: event.clientY, time: event.timeStamp,
-      track, body: event.target instanceof Element ? event.target.closest<HTMLElement>('.feed-body') : null,
-      imageTap: Boolean(track && event.target instanceof Node && track.contains(event.target)),
-    };
-  }
-
-  function drag(event: PointerEvent<HTMLDivElement>) {
-    const from = gesture.current;
-    if (!from || from.pointer !== event.pointerId || from.canceled) return;
-    const dx = event.clientX - from.x;
-    const dy = event.clientY - from.y;
-    if (!skipClick.current && Math.max(Math.abs(dx), Math.abs(dy)) >= 8) {
-      cancelTap();
-      skipClick.current = true;
-    }
-    const axis = from.axis ?? swipeAxis(dx, dy);
-    if (!axis) return;
-    if (!from.axis) {
-      from.axis = axis;
-      const view = event.currentTarget;
-      const scroller = axis === 'horizontal' ? from.track : canScrollBody(from.body, -dy) ? from.body : view;
-      if (!scroller) return;
-      if (scroller === view) view.dataset.dragging = 'true';
-      const offset = axis === 'horizontal' ? scroller.scrollLeft : scroller.scrollTop;
-      const size = scroller === from.body ? 0 : axis === 'horizontal' ? scroller.clientWidth : scroller.clientHeight;
-      from.drag = { scroller, offset, size, index: size ? Math.round(offset / size) : 0 };
-      event.currentTarget.setPointerCapture(event.pointerId);
-    }
-    const drag = from.drag;
-    if (!drag) return;
-    const offset = drag.offset - (axis === 'horizontal' ? dx : dy);
-    const next = drag.size ? Math.max((drag.index - 1) * drag.size, Math.min((drag.index + 1) * drag.size, offset)) : offset;
-    if (axis === 'horizontal') drag.scroller.scrollLeft = next;
-    else drag.scroller.scrollTop = next;
-  }
-
-  function finishGesture(event: PointerEvent<HTMLDivElement>, canceled = false) {
-    const from = gesture.current;
-    if (!from || from.pointer !== event.pointerId) return;
-    gesture.current = undefined;
-    const dx = event.clientX - from.x;
-    const dy = event.clientY - from.y;
-    const elapsed = event.timeStamp - from.time;
-    const { axis, drag, track } = from;
-    if (axis && drag) {
-      if (!drag.size) return;
-      const distance = axis === 'horizontal' ? dx : dy;
-      const threshold = Math.min(axis === 'horizontal' ? 86 : 120, drag.size * 0.22);
-      const flick = Math.abs(distance) >= (axis === 'horizontal' ? 36 : 50) && elapsed < 260;
-      const advance = !canceled && !from.canceled && (Math.abs(distance) >= threshold || flick);
-      const next = advance ? drag.index - Math.sign(distance) : drag.index;
-      if (axis === 'horizontal') movePicture(drag.scroller, next);
-      else {
-        jump(next);
-        delete drag.scroller.dataset.dragging;
-      }
-      return;
-    }
-    if (Math.max(Math.abs(dx), Math.abs(dy)) >= 8) skipClick.current = true;
-    if (canceled || from.canceled || skipClick.current || !from.imageTap || elapsed > 240 || !track?.clientWidth || track !== activeTrack()) return;
-    if (tap.current?.track === track) {
-      cancelTap();
-      like();
-      return;
-    }
-    cancelTap();
-    const box = track.getBoundingClientRect();
-    const initial = Math.round(track.scrollLeft / track.clientWidth);
-    const direction = event.clientX - box.left < box.width / 2 ? -1 : 1;
-    tap.current = { track, timeout: window.setTimeout(() => {
-      tap.current = undefined;
-      if (track === activeTrack()) movePicture(track, initial + direction);
-    }, 225) };
-  }
-
-  function navigate(event: KeyboardEvent<HTMLDivElement>) {
-    if (event.metaKey || event.ctrlKey || event.altKey) return;
-    if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
-      const direction = event.key === 'ArrowUp' ? -1 : 1;
-      if (canScrollBody(event.target, direction)) return;
-      event.preventDefault();
-      jump(index + direction);
-    } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-      const track = activeTrack();
-      if (!track || !current) return;
-      event.preventDefault();
-      movePicture(track, pictureIndex(current) + (event.key === 'ArrowLeft' ? -1 : 1));
-    } else if (event.key.toLowerCase() === 'l' && !event.repeat) like();
-  }
-
-  return <Dialog title="随心选" className="feed-dialog" onClose={onClose} onEdgeBack={onClose}>
-    <div className="feed-page">
-      {current && image && <>
-        <span className="stage-counter mono" aria-hidden="true">{notePicture}/{current.nail.images.length}</span>
-        <div className="sr-only" role="status">{current.nail.title}，第 {notePicture} 张图，共 {current.nail.images.length} 张</div>
-      </>}
-      <div className="feed-viewport" ref={viewport} tabIndex={0} aria-label="随心选，方向键切换款式和图片"
-        onScroll={updatePosition} onKeyDown={navigate} onPointerDown={beginGesture} onPointerMove={drag}
-        onPointerUp={event => finishGesture(event)} onPointerCancel={event => finishGesture(event, true)}
-        onLostPointerCapture={event => { if (event.target === event.currentTarget) finishGesture(event, true); }}
-        onDragStart={event => event.preventDefault()}
-        onClickCapture={event => {
-          if (event.detail && skipClick.current) { event.preventDefault(); event.stopPropagation(); }
-        }}>
-        {entries.map((entry, step) => <div className="feed-slot" key={entry.nail.id}
-          data-active={step === index} inert={step !== index}>
-          {Math.abs(step - index) <= 2 && <FeedCard entry={entry} picture={pictureIndex(entry)} wishes={wishes}
-            onPicture={next => {
-              const id = imageId(entry.images[next]);
-              setSlides(current => current[entry.nail.id] === id ? current : { ...current, [entry.nail.id]: id });
-            }} onWish={onWish} />}
+  const recipe = tasteRecipe(profile);
+  const rows = [
+    ['偏爱色系', recipe.topColors], ['深浅与质感', recipe.topQualities], ['理想甲型', recipe.topShapes],
+    ['心动工艺', recipe.topCrafts], ['较少推荐', recipe.avoidItems],
+  ] as const;
+  return <Dialog title="我的审美配方" className="taste-recipe" onClose={onClose}>
+    <CloseButton onClose={onClose} />
+    <h2><Sparkles size={21} /> 我的审美配方</h2>
+    {recipe.steps < 6
+      ? <p className="taste-intro">已有 {recipe.steps} / 6 张评价。左右滑表态可生成审美配方。</p>
+      : <dl className="taste-values">
+        {rows.map(([name, values]) => <div key={name}>
+          <dt>{name}</dt><dd>{values.length ? values.map(value => <span key={value}>{value}</span>) : '待发现'}</dd>
         </div>)}
-        <div className="feed-slot feed-end" inert={entries.length > 0 && index !== entries.length}>
-          {!entries.length && <EmptyArt />}
-          <h2>{entries.length ? '已经看完当前筛选下的全部美甲' : '当前筛选下没有美甲'}</h2>
-          {entries.length > 0 && <button className="button primary" type="button" onClick={() => jump(0)}>回到第一款</button>}
-          <button className="button" type="button" onClick={onFilter}>调整筛选</button>
-        </div>
-      </div>
-      <ModeDock playing onChange={onGallery} />
-      <div className="toast-region" role="status">{notice && <div className="toast">{notice}</div>}</div>
+      </dl>}
+    <div className="taste-actions">
+      <button type="button" className="button" onClick={onExplore}><Shuffle size={15} />换换口味</button>
+      <button type="button" className="button" onClick={onReset}><RotateCcw size={15} />重置偏好</button>
     </div>
   </Dialog>;
+}
+
+export function Feed({ items, vision, wishes, feedback, onFeedback, onRate, session, start, error, onRetry, onOpen,
+  onGallery, onWishGallery }: {
+  items?: Nail[]; vision?: VisionIndex; wishes: string[]; feedback?: SwipeFeedback;
+  onFeedback: (feedback: SwipeFeedback) => void;
+  onRate: (key: string, action: RatedAction, dwellMs: number) => CardRating | undefined;
+  session: FeedSession; start?: FeedStart; error: boolean; onRetry: () => void;
+  onOpen: (nail: Nail, image: NailImage) => void; onGallery: () => void; onWishGallery: () => void;
+}) {
+  const candidates = useMemo(() => buildClusterCandidates(items ?? [], vision), [items, vision]);
+  const cards = useMemo(() => indexPhotos(candidates, vision), [candidates, vision]);
+  const [queue, setQueue] = useState(() => session.queue ?? readSwipeQueue() ?? emptySwipeQueue());
+  const [drag, setDrag] = useState<Drag>();
+  const [recipeOpen, setRecipeOpen] = useState(false);
+  const [hint, setHint] = useState(() => !getStored(HINT_KEY, false));
+  const [announcement, setAnnouncement] = useState('');
+  const [edgeMessage, setEdgeMessage] = useState('');
+  const feedHome = useRef<HTMLDivElement>(null);
+  const gesture = useRef<Gesture | undefined>(undefined);
+  const wheelGesture = useRef<WheelGesture | undefined>(undefined);
+  const suppressClick = useRef(false);
+  const advancing = useRef(false);
+  const slideTimer = useRef<number | undefined>(undefined);
+  const edgeTimer = useRef<number | undefined>(undefined);
+  const shownAt = useRef(0);
+  const currentKey = queue.keys[queue.currentIndex];
+  const current = cards.get(currentKey);
+  const previous = cards.get(queue.keys[queue.currentIndex - 1]);
+  const profile = useMemo(() => feedback && tasteFromFeedback(feedback, cards), [feedback, cards]);
+  // A new rating can change the preview. Keep the preloaded destination through the slide.
+  const nextKey = drag?.nextKey ?? queue.keys[queue.currentIndex + 1];
+  const upcoming = useMemo(() => cards.get(nextKey)
+    ?? (current && profile && feedback ? previewNext(queue, candidates, cards, profile, feedback) : undefined),
+  [nextKey, queue, cards, candidates, current, profile, feedback]);
+
+  function remember(next: SwipeQueue) {
+    session.queue = next;
+    setStored(SWIPE_QUEUE_KEY, next);
+  }
+
+  function showQueue(next: SwipeQueue) {
+    remember(next);
+    setQueue(next);
+  }
+
+  useLayoutEffect(() => {
+    if (!items || advancing.current) return;
+    let next = session.queue ?? queue;
+    let preferences = feedback;
+    if (!preferences) {
+      const migrated = initializeSwipe(items, vision, wishes, candidates);
+      preferences = migrated.feedback;
+      if (!next.keys.length) next = migrated.queue;
+      onFeedback(preferences);
+    }
+    next = reconcileSwipeQueue(next, cards);
+    if (start && start.token !== next.startToken) {
+      const key = JSON.stringify([start.nailId, start.imageId]);
+      if (cards.has(key)) {
+        const knownIndex = next.keys.indexOf(key);
+        const currentIndex = knownIndex >= 0 ? knownIndex : Math.min(next.currentIndex + 1, next.keys.length);
+        const keys = [...next.keys];
+        if (knownIndex < 0) keys.splice(currentIndex, 0, key);
+        next = { ...next, keys, currentIndex };
+      }
+      next = { ...next, startToken: start.token };
+    }
+    if (!next.keys.length) {
+      const first = previewNext(next, candidates, cards, tasteFromFeedback(preferences, cards), preferences);
+      if (first) next = { ...next, keys: [wishKey(first.nail, first.image)] };
+    }
+    if (next.keys[next.currentIndex] !== currentKey && gesture.current) {
+      gesture.current = undefined;
+      suppressClick.current = true;
+      setDrag(undefined);
+    }
+    if (next !== queue || !session.queue) showQueue(next);
+  }, [items, cards, start?.token, feedback, drag?.slide]);
+
+  useLayoutEffect(() => { shownAt.current = performance.now(); }, [currentKey]);
+
+  useEffect(() => () => {
+    window.clearTimeout(slideTimer.current);
+    window.clearTimeout(edgeTimer.current);
+  }, []);
+
+  function hideHint() {
+    if (!hint) return;
+    setHint(false);
+    setStored(HINT_KEY, true);
+  }
+
+  function announceEdge(offset: -1 | 1, ratingMessage?: string) {
+    const text = offset < 0 ? '已经是第一张' : '已经是最后一张';
+    setEdgeMessage(text);
+    setAnnouncement(ratingMessage ? `${ratingMessage}。${text}` : text);
+    window.clearTimeout(edgeTimer.current);
+    edgeTimer.current = window.setTimeout(() => setEdgeMessage(''), 1400);
+  }
+
+  function step(offset: -1 | 1, ratingMessage?: string) {
+    if (advancing.current) return;
+    hideHint();
+    const neighbor = offset === 1 ? upcoming : previous;
+    if (!neighbor) {
+      setDrag(undefined);
+      announceEdge(offset, ratingMessage);
+      return;
+    }
+    setEdgeMessage('');
+    const currentIndex = queue.currentIndex + offset;
+    const firstView = currentIndex === queue.keys.length;
+    const next: SwipeQueue = {
+      ...queue, currentIndex,
+      keys: firstView ? [...queue.keys, wishKey(neighbor.nail, neighbor.image)] : queue.keys,
+      exploreBoostSteps: firstView ? Math.max(0, queue.exploreBoostSteps - 1) : queue.exploreBoostSteps,
+    };
+    setAnnouncement(ratingMessage ? `${ratingMessage}。${neighbor.nail.title}` : neighbor.nail.title);
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      setDrag(undefined);
+      showQueue(next);
+      return;
+    }
+    advancing.current = true;
+    remember(next);
+    setDrag({ axis: 'y', dx: 0, dy: 0, slide: offset, nextKey: offset === 1 ? next.keys[currentIndex] : undefined });
+    slideTimer.current = window.setTimeout(() => {
+      advancing.current = false;
+      setQueue(next);
+      setDrag(undefined);
+    }, SLIDE_MS);
+  }
+
+  const handleWheel = useEffectEvent((event: WheelEvent) => {
+    if (!current || recipeOpen || gesture.current || event.defaultPrevented
+      || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16
+      : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? feedHome.current?.clientHeight ?? window.innerHeight : 1;
+    if (!event.deltaX && !event.deltaY) return;
+
+    let active = wheelGesture.current;
+    if (!active || event.timeStamp - active.time > WHEEL_IDLE_MS) {
+      active = { time: event.timeStamp, dx: 0, dy: 0, stepped: false };
+      wheelGesture.current = active;
+    }
+    active.time = event.timeStamp;
+    active.dx += event.deltaX * unit;
+    active.dy += event.deltaY * unit;
+    if (!active.axis && Math.hypot(active.dx, active.dy) >= 12) active.axis = dominantAxis(active.dx, active.dy);
+    if (active.axis !== 'y') return;
+    event.preventDefault();
+    if (active.stepped || Math.abs(active.dy) < WHEEL_THRESHOLD) return;
+    active.stepped = true;
+    step(active.dy > 0 ? 1 : -1);
+  });
+
+  useEffect(() => {
+    const surface = feedHome.current;
+    if (!surface) return;
+    const onWheel = (event: WheelEvent) => handleWheel(event);
+    surface.addEventListener('wheel', onWheel, { passive: false });
+    return () => surface.removeEventListener('wheel', onWheel);
+  }, []);
+
+  function rate(action: RatedAction) {
+    if (!current || advancing.current) return;
+    const result = onRate(currentKey, action, performance.now() - shownAt.current);
+    if (!result) {
+      setDrag(undefined);
+      return;
+    }
+    const message = result === 'like' ? '已喜欢' : result === 'dislike' ? '已标为不喜欢'
+      : action === 'like' ? '已取消喜欢' : '已取消不喜欢';
+    step(1, message);
+  }
+
+  function begin(event: PointerEvent<HTMLButtonElement>) {
+    if (event.button !== 0 || !event.isPrimary || advancing.current) return;
+    suppressClick.current = false;
+    if (event.clientX < 20 || event.clientX > window.innerWidth - 20) return;
+    const bounds = event.currentTarget.getBoundingClientRect();
+    gesture.current = {
+      pointer: event.pointerId, x: event.clientX, y: event.clientY, time: performance.now(),
+      horizontalThreshold: Math.min(96, 0.24 * bounds.width),
+      verticalThreshold: Math.min(84, 0.16 * bounds.height), moved: false,
+    };
+  }
+
+  function move(event: PointerEvent<HTMLButtonElement>) {
+    const active = gesture.current;
+    if (!active || active.pointer !== event.pointerId) return;
+    const dx = event.clientX - active.x, dy = event.clientY - active.y;
+    if (!active.axis && Math.hypot(dx, dy) >= 12) {
+      active.moved = true;
+      active.axis = dominantAxis(dx, dy);
+      if (active.axis) event.currentTarget.setPointerCapture(event.pointerId);
+    }
+    if (!active.axis) return;
+    const atEdge = active.axis === 'y' && (dy > 0 ? !previous : !upcoming);
+    setDrag({ dx, dy: atEdge ? clamp(dy * 0.22, -30, 30) : dy, axis: active.axis });
+  }
+
+  function end(event: PointerEvent<HTMLButtonElement>, cancelled = false) {
+    const active = gesture.current;
+    if (!active || active.pointer !== event.pointerId) return;
+    gesture.current = undefined;
+    const dx = event.clientX - active.x, dy = event.clientY - active.y;
+    const horizontal = Math.abs(dx), vertical = Math.abs(dy);
+    suppressClick.current = cancelled || active.moved || Math.hypot(dx, dy) >= 12;
+    if (!cancelled && active.axis) {
+      const duration = Math.max(1, performance.now() - active.time);
+      if (active.axis === 'x' && horizontal > vertical * 1.25 && (horizontal >= active.horizontalThreshold
+        || (horizontal >= 42 && duration < 260 && horizontal / duration >= 0.55))) {
+        rate(dx > 0 ? 'like' : 'dislike');
+        return;
+      }
+      if (active.axis === 'y' && vertical > horizontal * 1.35
+        && (vertical >= active.verticalThreshold || (vertical >= 42 && duration < 240))) {
+        step(dy < 0 ? 1 : -1);
+        return;
+      }
+    }
+    setDrag(undefined);
+  }
+
+  function open() {
+    if (!current || advancing.current) return;
+    hideHint();
+    onOpen(current.nail, current.image);
+  }
+
+  function cardTransform(position: -1 | 0 | 1) {
+    if (position === 0 && drag?.axis === 'x') {
+      const rotation = clamp(drag.dx * 0.045, -12, 12);
+      return `translate3d(${drag.dx}px,${drag.dy * 0.16}px,0) rotate(${rotation}deg)`;
+    }
+    const relative = position - (drag?.slide ?? 0);
+    const delta = drag?.axis === 'y' ? drag.dy : 0;
+    return `translate3d(0,calc(${relative * 100}% + ${relative * CARD_GAP + delta}px),0)`;
+  }
+
+  const currentRating = ratingFor(feedback, currentKey);
+  const swipeAction: RatedAction | undefined = drag?.axis === 'x' && Math.abs(drag.dx) > 20
+    ? drag.dx > 0 ? 'like' : 'dislike'
+    : undefined;
+  const stamp = swipeAction && drag ? {
+    action: swipeAction, cancel: swipeAction === currentRating,
+    opacity: clamp((Math.abs(drag.dx) - 20) / 65, 0, 1),
+  } : undefined;
+  const steps = profile?.effectiveSteps ?? 0;
+  const preferredColor = profile && steps >= 6 ? tasteRecipe(profile).topColors[0] : undefined;
+  const visibleCards = [[-1, previous], [0, current], [1, upcoming]] as const;
+
+  return <div ref={feedHome} className="feed-home">
+    <header className="feed-topbar">
+      <Brand />
+      <div className="feed-tools">
+        <button type="button" className="button taste-toggle" aria-label="审美配方" disabled={!profile || Boolean(drag?.slide)}
+          onClick={() => { hideHint(); setRecipeOpen(true); }}>
+          <Sparkles size={16} /><span>{preferredColor || '审美配方'}</span>{steps < 6 && <small className="mono">{steps}/6</small>}
+        </button>
+        <button type="button" className="icon-button" aria-label="想做" title="想做" onClick={onWishGallery}><Heart size={20} /></button>
+        {__STUDIO__ && <a className="icon-button" href="?studio=collect" aria-label="进入管理台" title="进入管理台">
+          <PanelsTopLeft size={19} />
+        </a>}
+      </div>
+    </header>
+
+    <main className="swipe-stage" aria-label="随心选" data-current-index={queue.currentIndex}>
+      {current ? <>
+        <div className="swipe-stack" data-sliding={Boolean(drag?.slide) || undefined}>
+          {visibleCards.map(([position, card]) => {
+            if (!card) return null;
+            const key = wishKey(card.nail, card.image);
+            return <FeedCard key={key} card={card} position={position} vocab={vision?.vocab} rating={ratingFor(feedback, key)}
+              stamp={position === 0 ? stamp : undefined} style={{ transform: cardTransform(position) }}
+              dragging={Boolean(drag && !drag.slide)} onOpen={open}
+              surface={position === 0 ? {
+                onPointerDown: begin, onPointerMove: move, onPointerUp: end,
+                onPointerCancel: event => end(event, true),
+                onLostPointerCapture: event => { if (event.target === event.currentTarget) end(event, true); },
+                onPointerLeave: event => { if (!gesture.current?.axis && event.pointerType === 'mouse') end(event, true); },
+                onDragStart: event => event.preventDefault(),
+                onClick: event => { if (!event.detail || !suppressClick.current) open(); suppressClick.current = false; },
+              } : undefined} />;
+          })}
+          {edgeMessage && <p className="swipe-edge-message">{edgeMessage}</p>}
+        </div>
+        {hint && <p className="swipe-hint">↑ 下一张　↓ 上一张　← 不喜欢　→ 喜欢</p>}
+      </> : <div className="feed-end">
+        {!items ? (error
+          ? <><h2>加载失败</h2><button type="button" className="button" onClick={onRetry}>重试</button></>
+          : <p role="status">正在载入美甲</p>)
+          : <h2>暂时没有可浏览的款式</h2>}
+      </div>}
+    </main>
+
+    <div role="status" className="sr-only">{announcement}</div>
+    <ModeDock playing onChange={onGallery} />
+    {recipeOpen && profile && <Recipe profile={profile} onClose={() => setRecipeOpen(false)} onReset={() => {
+      onFeedback(emptySwipeFeedback());
+      showQueue({ ...queue, exploreBoostSteps: 0 });
+      setRecipeOpen(false);
+      setAnnouncement('已重置偏好');
+    }} onExplore={() => {
+      showQueue({ ...queue, exploreBoostSteps: 8 });
+      setRecipeOpen(false);
+      setAnnouncement('接下来八张新卡会多探索不同款式');
+    }} />}
+  </div>;
 }

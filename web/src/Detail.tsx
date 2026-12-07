@@ -12,7 +12,7 @@ interface ImagePointer {
 
 export function Detail({ nail, startImage, isWished, onClose, onWish, onPlay, onImageChange }: {
   nail: Nail; startImage: NailImage; isWished: (image: NailImage) => boolean;
-  onClose: () => void; onWish: (image: NailImage) => void; onPlay: (image: NailImage) => void;
+  onClose: () => void; onWish: (image: NailImage) => void; onPlay?: (image: NailImage) => void;
   onImageChange: (image: NailImage) => void;
 }) {
   const [index, setIndex] = useState(() => Math.max(0, nail.images.indexOf(startImage)));
@@ -164,7 +164,10 @@ export function Detail({ nail, startImage, isWished, onClose, onWish, onPlay, on
       </div>
       <footer className="detail-footer">
         <h2>{nail.title}</h2>
-        <button type="button" className="button primary" onClick={() => onPlay(image)}><Play size={16} />从这张开始随心选</button>
+        {onPlay && <button type="button" className="button primary" onClick={() => onPlay(image)}><Play size={16} />从这张开始随心选</button>}
+        {nail.noteText && <details className="detail-note">
+          <summary>笔记正文</summary><p className="note-text">{nail.noteText}</p>
+        </details>}
       </footer>
     </article>
   </Dialog>;

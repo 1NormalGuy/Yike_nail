@@ -1,69 +1,49 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react';
-import { dimensions, imageId, wishedByStudio, wishKey, type Nail, type NailImage, type NailSelection } from './data';
-import { Photo, SourceLink, WishButton } from './ui';
+import type { CSSProperties, HTMLAttributes } from 'react';
+import { Heart, Images, X } from 'lucide-react';
+import { imageId } from './data';
+import { VISION_VOCAB, type ClusterCard, type RatedAction, type VisionVocab } from './recommend';
+import type { CardRating } from './swipe';
+import { Photo, SourceLink } from './ui';
 
-export function FeedCard({ entry, picture, wishes, onPicture, onWish }: {
-  entry: NailSelection; picture: number; wishes: Set<string>;
-  onPicture: (index: number) => void; onWish: (nail: Nail, image: NailImage) => void;
+export function FeedCard({ card, position, rating, vocab = VISION_VOCAB, style, dragging, stamp, surface, onOpen }: {
+  card: ClusterCard; position: -1 | 0 | 1; rating: CardRating; vocab?: VisionVocab; style?: CSSProperties; dragging?: boolean;
+  stamp?: { action: RatedAction; cancel: boolean; opacity: number }; surface?: HTMLAttributes<HTMLButtonElement>; onOpen?: () => void;
 }) {
-  const { nail, images } = entry;
-  const image = images[picture];
-  const [expanded, setExpanded] = useState(false);
-  const bodyId = useId();
-  const track = useRef<HTMLDivElement>(null);
-  const currentPicture = useRef(picture);
-  currentPicture.current = picture;
-  const locked = wishedByStudio(nail, image);
-  const wished = locked || wishes.has(wishKey(nail, image));
-  const tags = [...new Set([...dimensions.flatMap(key => nail.taxonomy[key]), ...(nail.siteTags ?? [])])];
-
-  useLayoutEffect(() => {
-    const el = track.current;
-    if (!el) return;
-    let width = 0;
-    const align = () => {
-      if (!el.clientWidth || el.clientWidth === width) return;
-      width = el.clientWidth;
-      el.scrollLeft = currentPicture.current * width;
-    };
-    align();
-    const observer = new ResizeObserver(align);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [images]);
-
-  return <article className="feed-card" aria-label={nail.title}>
-    <div className="feed-media">
-      <div className="feed-frame">
-        <div className="feed-pictures" ref={track} onScroll={event => {
-          const { scrollLeft, clientWidth } = event.currentTarget;
-          if (!clientWidth) return;
-          const next = Math.max(0, Math.min(images.length - 1, Math.round(scrollLeft / clientWidth)));
-          if (next !== currentPicture.current) onPicture(next);
-        }}>
-          {images.map((media, step) => <div className="feed-image" key={imageId(media)} aria-hidden={step !== picture}>
-            <Photo image={media} alt={`${nail.title}，第 ${nail.images.indexOf(media) + 1} 张`} eager={Math.abs(picture - step) < 2} />
-          </div>)}
-        </div>
-        <div className="stage-rail" aria-label="图片操作">
-          <WishButton wished={wished} locked={locked} onClick={() => onWish(nail, image)} />
-          <SourceLink href={nail.sourceUrl} iconOnly />
-        </div>
-      </div>
-      {images.length > 1 && <div className="feed-progress" aria-hidden="true">
-        {images.map((media, step) => <span key={imageId(media)} className={step <= picture ? 'is-filled' : undefined} />)}
+  const { nail, vision } = card;
+  const active = position === 0;
+  const ratingText = rating === 'like' ? '已喜欢' : rating === 'dislike' ? '不喜欢' : '未评价';
+  const tags = vision ? [
+    vocab.colors[vision.pc], vocab.luster[vision.lf[0]], vocab.shape[vision.ns],
+    ...vision.cr.slice(0, 1).map(index => vocab.craft[index]),
+  ] : [nail.taxonomy.styles[0], nail.taxonomy.shapes[0], nail.taxonomy.moods[0]];
+  return <article className="swipe-card" data-position={position} data-cluster={card.clusterKey}
+    data-photo={imageId(card.image)} data-rating={rating} data-dragging={dragging || undefined}
+    style={style} aria-hidden={!active || undefined}>
+    <div className="swipe-media">
+      <button type="button" className="swipe-picture" aria-label={`查看原帖，${nail.title}`}
+        disabled={!active} tabIndex={active ? undefined : -1} {...surface}>
+        <Photo key={card.image.src} image={card.image} alt={active ? nail.title : ''} eager predecode />
+      </button>
+      <span className={`swipe-rating is-${rating}`} aria-hidden={Boolean(stamp) || undefined} hidden={Boolean(stamp)}>
+        {rating === 'like' && <Heart size={13} fill="currentColor" />}
+        {rating === 'dislike' && <X size={14} />}
+        {ratingText}
+      </span>
+      {stamp && <div className={`swipe-stamp is-${stamp.action}`} style={{ opacity: stamp.opacity }} aria-hidden="true">
+        {stamp.action === 'like' ? <Heart size={19} fill={stamp.cancel ? 'none' : 'currentColor'} /> : <X size={21} />}
+        {stamp.cancel ? `取消${stamp.action === 'like' ? '喜欢' : '不喜欢'}` : stamp.action === 'like' ? '喜欢' : '不喜欢'}
+      </div>}
+      {active && <div className="swipe-source">
+        <button type="button" className="button" onClick={onOpen}>
+          <Images size={15} /> 原帖 {nail.images.length} 图
+        </button>
+        <SourceLink href={nail.sourceUrl} iconOnly />
       </div>}
     </div>
-    <section className="feed-caption">
-      <h2>{nail.title}</h2>
-      {(tags.length > 0 || nail.noteText) && <div className="feed-caption-row">
-        {tags.length > 0 && <div className="feed-tags" aria-label="本站标签">
-          {tags.map(tag => <span key={tag}>{tag}</span>)}
-        </div>}
-        {nail.noteText && <button className="text-button feed-expand" type="button" aria-expanded={expanded}
-          aria-controls={bodyId} onClick={() => setExpanded(value => !value)}>{expanded ? '收起正文' : '点击展开'}</button>}
-      </div>}
-      <p className="note-text feed-body" id={bodyId} hidden={!expanded} tabIndex={expanded ? 0 : -1}>{expanded ? nail.noteText : null}</p>
-    </section>
+    <div className="swipe-caption">
+      {active ? <h2><button type="button" onClick={onOpen}>{nail.title}</button></h2> : <h2>{nail.title}</h2>}
+      {vision?.cap && <p>{vision.cap}</p>}
+      {tags.some(Boolean) && <div className="swipe-tags">{[...new Set(tags.filter(Boolean))].map(tag => <span key={tag}>{tag}</span>)}</div>}
+    </div>
   </article>;
 }

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { Check, ChevronLeft, ChevronRight, ExternalLink, Heart, ImageOff, LayoutGrid, Play, X } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, ExternalLink, Heart, ImageOff, LayoutGrid, Sparkles, X } from 'lucide-react';
 import { dimensions, photoAsset, toggleValue, type Catalog, type Dimension, type NailImage, type Taxonomy } from './data';
 
 export function Brand({ studio = false, href = './' }: { studio?: boolean; href?: string }) {
@@ -11,11 +11,11 @@ export function Brand({ studio = false, href = './' }: { studio?: boolean; href?
 
 export function ModeDock({ playing, onChange }: { playing: boolean; onChange: (playing: boolean) => void }) {
   return <nav className={`mode-dock${playing ? ' is-dark' : ''}`} aria-label="浏览方式">
+    <button type="button" aria-pressed={playing} onClick={() => { if (!playing) onChange(true); }}>
+      <Sparkles size={17} /> 随心选
+    </button>
     <button type="button" aria-pressed={!playing} onClick={() => { if (playing) onChange(false); }}>
       <LayoutGrid size={17} /> 细心挑
-    </button>
-    <button type="button" aria-pressed={playing} onClick={() => { if (!playing) onChange(true); }}>
-      <Play size={17} /> 随心选
     </button>
   </nav>;
 }
@@ -59,8 +59,8 @@ export function Palette({ colors, interactive = false }: { colors: string[]; int
   </div>;
 }
 
-export function Photo({ image, alt, eager = false, className = '' }: {
-  image: NailImage; alt: string; eager?: boolean; className?: string;
+export function Photo({ image, alt, eager = false, className = '', predecode = false }: {
+  image: NailImage; alt: string; eager?: boolean; className?: string; predecode?: boolean;
 }) {
   const [state, setState] = useState<'loading' | 'loaded' | 'failed'>('loading');
   return <div className={`photo ${state} ${className}`}
@@ -69,7 +69,10 @@ export function Photo({ image, alt, eager = false, className = '' }: {
       ? <span role="img" aria-label={`${alt}，图片加载失败`} className="photo-error"><ImageOff size={22} /></span>
       : <img src={photoAsset(image)} alt={alt} width={image.width} height={image.height}
           loading={eager ? 'eager' : 'lazy'} decoding="async"
-          onLoad={() => setState('loaded')} onError={() => setState('failed')} />}
+          onLoad={event => {
+            if (predecode && event.currentTarget.decode) void event.currentTarget.decode().finally(() => setState('loaded')).catch(() => {});
+            else setState('loaded');
+          }} onError={() => setState('failed')} />}
   </div>;
 }
 

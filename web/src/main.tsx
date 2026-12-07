@@ -6,7 +6,7 @@ import '@fontsource/plus-jakarta-sans/latin-500.css';
 import '@fontsource/plus-jakarta-sans/latin-600.css';
 import '@fontsource/plus-jakarta-sans/latin-700.css';
 import '@fontsource/jetbrains-mono/latin-500.css';
-import { Gallery } from './Gallery';
+import { App } from './App';
 import './styles.css';
 
 declare global { const __STUDIO__: boolean }
@@ -18,6 +18,6 @@ createRoot(document.getElementById('root')!).render(
   <StrictMode>
     {Studio && studioRequested
       ? <Suspense fallback={<div className="standalone-loading" role="status">正在打开管理台…</div>}><Studio /></Suspense>
-      : <Gallery />}
+      : <App />}
   </StrictMode>,
 );

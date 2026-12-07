@@ -30,11 +30,6 @@ export interface Nail {
   updatedAt: string;
 }
 
-export interface NailSelection {
-  nail: Nail;
-  images: NailImage[];
-}
-
 export interface Library {
   version: number;
   updatedAt: string | null;
@@ -56,6 +51,13 @@ export function asset(path: string) {
 
 export async function readData<T>(name: string, signal?: AbortSignal): Promise<T> {
   const response = await fetch(asset(`data/${name}.json`), { signal, cache: 'no-cache' });
+  if (!response.ok) throw new Error('加载失败');
+  return response.json() as Promise<T>;
+}
+
+export async function readOptionalData<T>(name: string, signal?: AbortSignal): Promise<T | undefined> {
+  const response = await fetch(asset(`data/${name}.json`), { signal, cache: 'no-cache' });
+  if (response.status === 404) return undefined;
   if (!response.ok) throw new Error('加载失败');
   return response.json() as Promise<T>;
 }
