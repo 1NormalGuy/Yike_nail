@@ -16,7 +16,7 @@ import { ModeDock } from './ui';
 
 const WISH_KEY = 'yike-photo-wishes-v2';
 const LEGACY_WISH_KEY = 'yike-wishes-v1';
-const MOBILE_DETAIL = '(max-width: 767px)';
+const MOBILE_LAYOUT = '(max-width: 767px)';
 
 interface BrowseEntry {
   list?: GalleryListState;
@@ -80,7 +80,7 @@ export function App({ loadHeadingFont }: { loadHeadingFont: () => void }) {
   const [error, setError] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [galleryOrder] = useState(newGalleryOrder);
-  const [narrowViewport, setNarrowViewport] = useState(() => matchMedia(MOBILE_DETAIL).matches);
+  const [narrowViewport, setNarrowViewport] = useState(() => matchMedia(MOBILE_LAYOUT).matches);
   const [stageEntering, setStageEntering] = useState(false);
   const feed = useRef<FeedSession>({});
   const galleryList = useRef<(() => GalleryListState) | null>(null);
@@ -102,7 +102,7 @@ export function App({ loadHeadingFont }: { loadHeadingFont: () => void }) {
   const darkStatusBar = route.baseView === 'feed' && !(narrowViewport && detailNail && detailImage);
 
   useEffect(() => {
-    const viewport = matchMedia(MOBILE_DETAIL);
+    const viewport = matchMedia(MOBILE_LAYOUT);
     const update = () => setNarrowViewport(viewport.matches);
     update();
     viewport.addEventListener('change', update);
@@ -294,7 +294,8 @@ export function App({ loadHeadingFont }: { loadHeadingFont: () => void }) {
       setRoute(readLocation());
     };
     const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (!reduced && typeof document.startViewTransition === 'function') {
+    // A viewport snapshot on mobile delays Safari's browser chrome color update.
+    if (!reduced && !matchMedia(MOBILE_LAYOUT).matches && typeof document.startViewTransition === 'function') {
       const transition = document.startViewTransition(() => {
         if (pendingSwitch.current !== transition) return;
         pendingSwitch.current = undefined;
@@ -342,7 +343,6 @@ export function App({ loadHeadingFont }: { loadHeadingFont: () => void }) {
   const wished = useMemo(() => new Set(wishes), [wishes]);
 
   return <>
-    <div className={`status-bar-veil${darkStatusBar ? ' is-dark' : ''}`} aria-hidden="true" />
     <div key={route.baseView} className={stageEntering ? 'stage-entering' : undefined}>
       {route.baseView === 'gallery'
         ? <Gallery data={data} vision={vision} error={error} onRetry={retry} filters={route.filters} wishes={wished}

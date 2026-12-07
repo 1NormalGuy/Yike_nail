@@ -94,7 +94,7 @@ button:disabled { cursor: default; opacity: .45; }
 }
 .header-wish { position: relative; }
 .wish-count {
-  position: absolute; z-index: 1; top: -5px; right: -4px;
+  position: absolute; z-index: 1; top: 0; right: -3px;
   min-width: 17px; height: 17px; padding-inline: 4px; border-radius: var(--radius-full);
   display: grid; place-items: center; background: var(--accent-rose-ink); color: var(--bg-surface);
   box-shadow: 0 0 0 1px var(--bg-canvas); font-size: 10px; line-height: 1; font-variant-numeric: tabular-nums;
@@ -114,13 +114,12 @@ button:disabled { cursor: default; opacity: .45; }
 .feed-topbar .brand-avatar { border-color: rgb(252 236 239 / 45%); }
 .header-count { white-space: nowrap; color: var(--ink-muted); border-left: 1px solid var(--border-mist); padding-left: 12px; }
 .status-bar-veil {
-  position: fixed; z-index: 60; inset: 0 0 auto;
+  position: fixed; inset: 0 0 auto;
   height: max(2px, env(safe-area-inset-top));
   background-color: var(--bg-canvas); pointer-events: none;
-  transition: background-color 260ms var(--ease);
 }
-.status-bar-veil.is-dark { background-color: var(--bg-stage-dark); }
-.detail-status-bar-veil { display: none; }
+.feed-status-bar-veil { z-index: 0; background-color: var(--bg-stage-dark); }
+.detail-status-bar-veil { display: none; z-index: 60; }
 .site-header {
   position: sticky; top: 0; z-index: 30; padding-top: env(safe-area-inset-top);
   border-bottom: 1px solid transparent; transition: border-color 240ms var(--ease);
@@ -177,7 +176,7 @@ button:disabled { cursor: default; opacity: .45; }
 }
 .mode-dock.is-dark .mode-dock-thumb { background-color: rgb(252 236 239 / 94%); }
 .mode-dock.is-dark button:not([aria-pressed="true"]) { color: var(--stage-ink); }
-.stage-entering { animation: stage-enter 240ms var(--ease); }
+.stage-entering :is(.swipe-stage, .gallery-shell) { animation: stage-enter 180ms var(--ease); }
 @keyframes stage-enter { from { opacity: .78; } to { opacity: 1; } }
 ::view-transition { pointer-events: none; }
 ::view-transition-old(root), ::view-transition-new(root) { animation-duration: 240ms; animation-timing-function: var(--ease); }
@@ -381,6 +380,7 @@ button.pill:hover { border-color: var(--border-mist); color: var(--ink-primary);
   color: var(--stage-ink); -webkit-font-smoothing: antialiased;
 }
 .feed-topbar {
+  position: relative; z-index: 1;
   width: min(100%, 1160px); margin-inline: auto; padding: 8px clamp(12px, 3vw, 28px);
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
 }
@@ -514,8 +514,9 @@ button.pill:hover { border-color: var(--border-mist); color: var(--ink-primary);
   :root { --status-bar-height: max(12px, env(safe-area-inset-top)); }
   .status-bar-veil { height: var(--status-bar-height); }
   .detail-status-bar-veil { display: block; }
-  .site-header { padding-top: var(--status-bar-height); }
-  .feed-topbar { padding-top: 12px; }
+  .site-header { background: var(--bg-canvas); backdrop-filter: none; }
+  .header-inner { min-height: 56px; padding-block: 6px; }
+  .feed-topbar { margin-top: 6px; padding-block: 0 4px; }
   .gallery-shell { padding-top: 28px; }
   .detail-dialog { position: fixed; inset: 0; width: 100%; height: 100%; max-height: none; border-radius: 0; background: var(--bg-canvas); }
   .detail-dialog::backdrop { backdrop-filter: none; -webkit-backdrop-filter: none; background: var(--bg-canvas); }
@@ -557,8 +558,8 @@ button.pill:hover { border-color: var(--border-mist); color: var(--ink-primary);
 @keyframes sheet-in { from { transform: translateY(20px); opacity: .85; } to { transform: translateY(0); opacity: 1; } }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; }
-  .stage-entering, .wish-pop { animation: none; }
-  .mode-dock, .mode-dock-thumb, .mode-dock button, .mode-dock button svg, .mode-dock-scrim, .status-bar-veil { transition: none; }
+  .stage-entering :is(.swipe-stage, .gallery-shell), .wish-pop { animation: none; }
+  .mode-dock, .mode-dock-thumb, .mode-dock button, .mode-dock button svg, .mode-dock-scrim { transition: none; }
   .mode-dock button:active { transform: none; }
   .nail-card, .nail-card:hover { transform: none; transition-property: box-shadow; }
   .detail-dialog .dialog-inner { animation: none; }

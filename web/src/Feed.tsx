@@ -473,6 +473,7 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
   const visibleCards = [[-1, previous], [0, current], [1, upcoming]] as const;
 
   return <div ref={feedHome} className="feed-home">
+    <div className="status-bar-veil feed-status-bar-veil" aria-hidden="true" />
     <header className="feed-topbar">
       <Brand />
       <div className="feed-tools">

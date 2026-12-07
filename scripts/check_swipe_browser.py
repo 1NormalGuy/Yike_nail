@@ -216,9 +216,24 @@ def feed_viewport(browser, url, errors):
     swipe(0, 145)
     expect_rating(page, first, "dislike", "不喜欢")
 
+    page.evaluate("""() => {
+        const key = 'yike-photo-wishes-v2';
+        const wishes = Array.from({ length: 16 }, (_, index) => `fixture-${index}`);
+        localStorage.setItem(key, JSON.stringify(wishes));
+        window.dispatchEvent(new StorageEvent('storage', { key }));
+    }""")
+    badge = page.locator(".header-wish .wish-count")
+    expect(badge).to_have_text("16")
+    feed_header = page.locator(".feed-topbar").bounding_box()
+    assert feed_header["y"] + feed_header["height"] <= 56, feed_header
+    assert badge.bounding_box()["y"] >= page.locator(".header-wish").bounding_box()["y"]
+
     page.get_by_role("button", name="细心挑", exact=True).click()
     expect(page.locator(".masonry")).to_be_visible()
     expect_theme(page, "#FBF6F1", "light")
+    expect(badge).to_have_text("16")
+    assert page.locator(".site-header").bounding_box()["height"] <= 57
+    assert badge.bounding_box()["y"] >= page.locator(".header-wish").bounding_box()["y"]
     assert page.evaluate("window.initialDock === document.querySelector('.mode-dock')")
     page.wait_for_function("window.dockMoved")
     expect(page.locator(".mode-dock-scrim")).to_have_css("opacity", "1")
