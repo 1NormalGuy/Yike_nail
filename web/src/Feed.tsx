@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
+import { memo, useCallback, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type Ref } from 'react';
 import { PanelsTopLeft, RotateCcw, Shuffle, Sparkles } from 'lucide-react';
 import { getStored, photoAsset, setStored, wishKey, type Nail, type NailImage } from './data';
 import { FeedCard } from './FeedCard';
@@ -86,13 +86,14 @@ function Recipe({ profile, onClose, onExplore, onReset }: {
 }
 
 export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard, entryAhead, entryRevision, onFirstPhoto, wishes,
-  feedback, onFeedback, onRate, session, start, error, onRetry, onOpen, onWishGallery }: {
+  feedback, onFeedback, onRate, session, start, error, onRetry, onOpen, onWishGallery, shuffleRef }: {
   items?: Nail[]; vision?: VisionIndex; wishes: string[]; feedback?: SwipeFeedback;
   catalogReady: boolean; entryCard?: string; entryAhead?: string[]; entryRevision?: string; onFirstPhoto: () => void;
   onFeedback: (feedback: SwipeFeedback) => void;
   onRate: (key: string, action: RatedAction, dwellMs: number) => CardRating | undefined;
   session: FeedSession; start?: FeedStart; error: boolean; onRetry: () => void;
   onOpen: (nail: Nail, image: NailImage) => void; onWishGallery: () => void;
+  shuffleRef: Ref<() => boolean>;
 }) {
   const candidates = useMemo(() => buildClusterCandidates(items ?? [], vision), [items, vision]);
   const cards = useMemo(() => indexPhotos(candidates, vision), [candidates, vision]);
@@ -265,6 +266,31 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
     setStored(HINT_KEY, true);
   }
 
+  useImperativeHandle(shuffleRef, () => () => {
+    if (!current || !profile || !feedback || animating.current || gesture.current) return false;
+    const alternatives = candidates.filter(card => card.clusterKey !== upcoming?.clusterKey);
+    const pick = (from: SwipeQueue) => previewNext(from, alternatives, cards, profile, feedback)
+      ?? previewNext(from, candidates, cards, profile, feedback);
+    let from = queue;
+    let next = previews.find(card => card.clusterKey !== upcoming?.clusterKey) ?? pick(from);
+    if (!next && catalogReady) {
+      from = { ...queue, keys: [currentKey], currentIndex: 0 };
+      next = pick(from);
+    }
+    if (!next) return false;
+
+    const currentIndex = from.currentIndex + 1;
+    const keys = [...from.keys];
+    keys.splice(currentIndex, 0, wishKey(next.nail, next.image));
+    hideHint();
+    setEdgeMessage('');
+    setAnnouncement(`已换顺序。${next.nail.title}`);
+    session.ahead = [];
+    setPreviewKeys([]);
+    showQueue({ ...from, keys, currentIndex, exploreBoostSteps: Math.max(0, from.exploreBoostSteps - 1) });
+    return true;
+  });
+
   function announceEdge(offset: Direction, ratingMessage?: string) {
     const text = offset < 0 ? '已经是第一张'
       : catalogReady ? '已经是最后一张' : '更多款式正在加载';
@@ -348,7 +374,7 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
     let touchOrigin: Touch | undefined;
     function startTouch(event: TouchEvent) {
       const target = event.target;
-      const inFeed = target instanceof Element && target.closest('.feed-home, .mode-dock.is-dark') && !target.closest('dialog');
+      const inFeed = target instanceof Element && target.closest('.feed-home, .browse-dock.is-dark') && !target.closest('dialog');
       touchOrigin = inFeed && event.touches.length === 1 ? event.touches[0] : undefined;
     }
     function preventPagePan(event: TouchEvent) {
@@ -473,18 +499,19 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
   const visibleCards = [[-1, previous], [0, current], [1, upcoming]] as const;
 
   return <div ref={feedHome} className="feed-home">
-    <div className="status-bar-veil feed-status-bar-veil" aria-hidden="true" />
-    <header className="feed-topbar">
-      <Brand />
-      <div className="feed-tools">
-        <button type="button" className="button taste-toggle" aria-label="审美配方" disabled={!profile || Boolean(animation)}
-          onClick={() => { hideHint(); setRecipeOpen(true); }}>
-          <Sparkles size={16} /><span>{preferredColor || '审美配方'}</span>{steps < 6 && <small className="mono">{steps}/6</small>}
-        </button>
-        <HeaderWish count={wishes.length} pulse={wishPulse} onClick={onWishGallery} />
-        {__STUDIO__ && <a className="icon-button" href="?studio=collect" aria-label="进入管理台" title="进入管理台">
-          <PanelsTopLeft size={19} />
-        </a>}
+    <header className="feed-header">
+      <div className="feed-topbar">
+        <Brand />
+        <div className="feed-tools">
+          <button type="button" className="button taste-toggle" aria-label="审美配方" disabled={!profile || Boolean(animation)}
+            onClick={() => { hideHint(); setRecipeOpen(true); }}>
+            <Sparkles size={16} /><span>{preferredColor || '审美配方'}</span>{steps < 6 && <small className="mono">{steps}/6</small>}
+          </button>
+          <HeaderWish count={wishes.length} pulse={wishPulse} onClick={onWishGallery} />
+          {__STUDIO__ && <a className="icon-button" href="?studio=collect" aria-label="进入管理台" title="进入管理台">
+            <PanelsTopLeft size={19} />
+          </a>}
+        </div>
       </div>
     </header>
 

@@ -40,9 +40,9 @@ def expect_rating(page, photo, rating, caption=None):
         expect(badge).to_have_text(caption)
 
 
-def expect_theme(page, color, stage):
-    expect(page.locator('meta[name="theme-color"]')).to_have_attribute("content", color)
-    expect(page.locator("html")).to_have_attribute("data-stage", stage)
+def expect_shared_chrome(page):
+    expect(page.locator('meta[name="theme-color"]')).to_have_attribute("content", "#FBF6F1")
+    expect(page.locator("html")).to_have_css("background-color", "rgb(251, 246, 241)")
 
 
 def open_feed(page, url, screenshots, name, cards=2):
@@ -122,6 +122,9 @@ def desktop(browser, url, screenshots, errors):
     expect(page.locator(".masonry")).to_be_visible()
     page.get_by_role("searchbox").fill("猫眼")
     page.get_by_role("button", name="筛选", exact=True).click()
+    filters = page.get_by_role("dialog", name="筛选美甲")
+    filters.get_by_role("button", name="猫眼极光", exact=True).click()
+    filters.get_by_role("button", name="查看结果", exact=True).click()
     listing = page.locator(".card-open").nth(7)
     listing.scroll_into_view_if_needed()
     scroll = page.evaluate("scrollY")
@@ -133,7 +136,7 @@ def desktop(browser, url, screenshots, errors):
     expect(page.locator("dialog[open].detail-dialog")).to_be_visible()
     page.go_back()
     expect(page.get_by_role("searchbox")).to_have_value("猫眼")
-    expect(page.locator("#more-filters")).to_be_visible()
+    expect(page.get_by_role("button", name="移除 猫眼极光", exact=True)).to_be_visible()
     page.wait_for_function("y => Math.abs(scrollY - y) < 3", arg=scroll)
     page.close()
 
@@ -164,7 +167,8 @@ def feed_viewport(browser, url, errors):
     page = context.new_page()
     page.on("pageerror", lambda error: errors.append(str(error)))
     open_feed(page, url, None, "feed viewport")
-    expect_theme(page, "#1B1513", "dark")
+    expect_shared_chrome(page)
+    expect(page.locator(".feed-header")).to_have_css("background-color", "rgb(251, 246, 241)")
     page.locator(".brand-avatar").evaluate("image => image.decode()")
     page.evaluate("""() => {
         window.initialDock = document.querySelector('.mode-dock');
@@ -197,13 +201,13 @@ def feed_viewport(browser, url, errors):
 
     page.locator(TOP + " .swipe-picture").click()
     expect(page.locator("dialog[open].detail-dialog")).to_be_visible()
-    expect_theme(page, "#FBF6F1", "light")
+    expect_shared_chrome(page)
     expect(page.locator(".feed-home")).to_have_css("visibility", "hidden")
     page.evaluate("window.feedTouchMoves = []")
     swipe(0, -110, origin=".detail-dialog .detail-carousel")
     assert not page.evaluate("window.feedTouchMoves.includes(true)")
     page.get_by_role("button", name="关闭", exact=True).click()
-    expect_theme(page, "#1B1513", "dark")
+    expect_shared_chrome(page)
     expect(page.locator(".feed-home")).to_be_visible()
 
     swipe(130, 0)
@@ -213,6 +217,19 @@ def feed_viewport(browser, url, errors):
     expect_rating(page, first, "like", "已喜欢")
     swipe(-130, 0)
     expect_rating(page, second, "neutral")
+    swipe(0, 145)
+    expect_rating(page, first, "dislike", "不喜欢")
+
+    ratings = page.evaluate(FEEDBACK)
+    usual_next = current(page, NEXT)
+    shuffle = page.get_by_role("button", name="刷新显示顺序", exact=True)
+    dock = page.get_by_role("navigation", name="浏览方式").bounding_box()
+    round_button = shuffle.bounding_box()
+    assert round_button["x"] > dock["x"] + dock["width"]
+    assert round_button["height"] >= 44 and round_button["height"] == round_button["width"]
+    shuffle.tap()
+    assert advance(page, first) != usual_next
+    assert page.evaluate(FEEDBACK) == ratings
     swipe(0, 145)
     expect_rating(page, first, "dislike", "不喜欢")
 
@@ -230,7 +247,8 @@ def feed_viewport(browser, url, errors):
 
     page.get_by_role("button", name="细心挑", exact=True).click()
     expect(page.locator(".masonry")).to_be_visible()
-    expect_theme(page, "#FBF6F1", "light")
+    expect_shared_chrome(page)
+    expect(page.locator(".site-header")).to_have_css("background-color", "rgb(251, 246, 241)")
     expect(badge).to_have_text("16")
     assert page.locator(".site-header").bounding_box()["height"] <= 57
     assert badge.bounding_box()["y"] >= page.locator(".header-wish").bounding_box()["y"]
@@ -242,10 +260,83 @@ def feed_viewport(browser, url, errors):
     expect(page.locator(".site-header")).to_have_attribute("data-scrolled", "true")
     scroll = page.evaluate("scrollY")
     page.get_by_role("button", name="随心选", exact=True).click()
-    expect_theme(page, "#1B1513", "dark")
+    expect_shared_chrome(page)
     page.get_by_role("button", name="细心挑", exact=True).click()
-    expect_theme(page, "#FBF6F1", "light")
+    expect_shared_chrome(page)
     page.wait_for_function("y => Math.abs(scrollY - y) < 3", arg=scroll)
+    context.close()
+
+
+def gallery_controls(browser, url, errors):
+    context = browser.new_context(viewport={"width": 393, "height": 852}, has_touch=True, is_mobile=True)
+    page = context.new_page()
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    public = Path(__file__).resolve().parents[1] / "web/public"
+    library = json.loads((public / "data/nails.json").read_text())
+    notes = [nail for nail in library["items"] if len(nail["images"]) > 1][:3]
+    titles = ("晨雾 收藏测试", "杏粉 收藏测试", "珊瑚 收藏测试")
+    items = [{**nail, "title": title, "noteText": "", "customTags": [], "siteTags": [], "wishlisted": False,
+              "images": [{**image, "wishlisted": False} for image in nail["images"][:2]],
+              "taxonomy": {"styles": ["猫眼极光" if index < 2 else "法式经典"], "shapes": [], "moods": []}}
+             for index, (nail, title) in enumerate(zip(notes, titles))]
+    saved = items[0]
+    ids = [image.get("imageId") or image["src"] for image in saved["images"]]
+    wishes = [json.dumps([saved["id"], photo], separators=(",", ":")) for photo in ids]
+    page.add_init_script(f"localStorage.setItem('yike-photo-wishes-v2', {json.dumps(json.dumps(wishes))})")
+    vision = json.loads((public / "data/vision.json").read_text())
+    label = {**next(iter(vision["items"].values())), "cap": "雨夜虹光"}
+    page.route("**/data/nails.json", lambda route: route.fulfill(json={**library, "items": items}))
+    page.route("**/data/vision.json", lambda route: route.fulfill(json={**vision, "items": {ids[1]: label}}))
+    page.goto(url + ("&" if urlsplit(url).query else "?") + "mode=gallery")
+    cards = page.locator(".masonry-item")
+    search = page.get_by_role("searchbox")
+    search.fill("收藏测试")
+    expect(cards).to_have_count(3)
+
+    page.get_by_role("button", name="筛选", exact=True).tap()
+    sheet = page.get_by_role("dialog", name="筛选美甲")
+    group = sheet.get_by_role("group", name="筛选类别")
+    expect(group.get_by_role("button")).to_have_count(3)
+    group.get_by_role("button", name="甲型与长度").tap()
+    expect(sheet.get_by_role("button", name="短圆甲", exact=True)).to_be_visible()
+    expect(sheet.get_by_role("button", name="猫眼极光", exact=True)).to_have_count(0)
+    sheet.get_by_role("button", name="短圆甲", exact=True).tap()
+    sheet.get_by_role("button", name="关闭", exact=True).tap()
+    expect(cards).to_have_count(3)
+    expect(page.get_by_role("button", name="移除 短圆甲", exact=True)).to_have_count(0)
+
+    page.get_by_role("button", name="筛选", exact=True).tap()
+    sheet.get_by_role("button", name="猫眼极光", exact=True).tap()
+    sheet.get_by_role("button", name="查看结果", exact=True).tap()
+    expect(cards).to_have_count(2)
+    before = cards.evaluate_all("cards => cards.map(card => card.dataset.photo)")
+    page.get_by_role("button", name="刷新显示顺序", exact=True).tap()
+    expect(cards.first).not_to_have_attribute("data-photo", before[0])
+    library_order = cards.evaluate_all("cards => cards.map(card => card.dataset.photo)")
+    assert sorted(library_order) == sorted(before)
+    expect(search).to_have_value("收藏测试")
+    expect(page.get_by_role("button", name="移除 猫眼极光", exact=True)).to_be_visible()
+
+    page.get_by_role("button", name="想做", exact=True).tap()
+    expect(page.get_by_role("heading", name="想做", exact=True)).to_be_visible()
+    expect(search).to_have_attribute("placeholder", "搜索想做")
+    expect(search).to_have_value("")
+    expect(cards).to_have_count(2)
+    search.fill("杏粉")
+    expect(page.get_by_role("heading", name="没有匹配的想做图片")).to_be_visible()
+    search.fill("雨夜虹光")
+    expect(cards).to_have_count(1)
+    expect(cards.first).to_have_attribute("data-photo", ids[1])
+    page.get_by_role("button", name="清空搜索", exact=True).tap()
+    expect(cards).to_have_count(2)
+    previous = cards.first.get_attribute("data-photo")
+    page.get_by_role("button", name="刷新显示顺序", exact=True).tap()
+    expect(cards.first).not_to_have_attribute("data-photo", previous)
+    page.go_back()
+    expect(page.get_by_role("heading", name="美甲灵感库")).to_be_visible()
+    expect(search).to_have_value("收藏测试")
+    expect(page.get_by_role("button", name="移除 猫眼极光", exact=True)).to_be_visible()
+    assert cards.evaluate_all("cards => cards.map(card => card.dataset.photo)") == library_order
     context.close()
 
 
@@ -485,6 +576,12 @@ def last_card(browser, url, errors):
     expect_rating(page, last, "dislike", "不喜欢")
     swipe(0, 140)
     expect_rating(page, first, "like", "已喜欢")
+    preferences = page.evaluate(FEEDBACK)
+    page.get_by_role("button", name="刷新显示顺序", exact=True).tap()
+    expect_rating(page, last, "dislike", "不喜欢")
+    assert page.evaluate(FEEDBACK) == preferences
+    swipe(0, 140)
+    expect_rating(page, first, "like", "已喜欢")
     context.close()
 
 
@@ -573,11 +670,12 @@ def main():
             desktop(browser, args.url, args.screenshots, errors)
             touch(browser, args.url, args.screenshots, errors)
             feed_viewport(browser, args.url, errors)
+            gallery_controls(browser, args.url, errors)
             detail_loading(browser, args.url, errors)
             last_card(browser, args.url, errors)
             startup(browser, args.url, errors)
             assert not errors, errors
-    print("Passed: swipe loading and history, gesture isolation, theme and dock, and staged detail album loading.")
+    print("Passed: gallery and wish search, filter sheet, both shuffles, shared chrome, feed gestures and staged albums.")
 
 
 if __name__ == "__main__":

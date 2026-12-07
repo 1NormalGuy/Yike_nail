@@ -97,14 +97,14 @@ export function writeFilters(params: URLSearchParams, filters: Filters) {
   else params.delete('wish');
 }
 
-export function matchesNail(nail: Nail, filters: Filters) {
+export function matchesNail(nail: Nail, filters: Filters, photoTerms: string[] = []) {
   if (!dimensions.every(key => !filters.taxonomy[key].length ||
     filters.taxonomy[key].some(tag => nail.taxonomy[key].includes(tag)))) return false;
 
   const query = filters.q.trim().toLocaleLowerCase();
   if (!query) return true;
   const haystack = [
-    nail.title, nail.noteText, ...nail.customTags, ...dimensions.flatMap(key => nail.taxonomy[key]),
+    nail.title, nail.noteText, ...nail.customTags, ...dimensions.flatMap(key => nail.taxonomy[key]), ...photoTerms,
   ].join(' ').toLocaleLowerCase();
   return query.split(/\s+/).every(word => haystack.includes(word));
 }

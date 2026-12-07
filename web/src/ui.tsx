@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { Check, ChevronLeft, ChevronRight, ExternalLink, Heart, ImageOff, LayoutGrid, Sparkles, X } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, ExternalLink, Heart, ImageOff, LayoutGrid, RotateCw, Sparkles, X } from 'lucide-react';
 import { asset, dimensions, photoAsset, toggleValue, type Catalog, type Dimension, type NailImage, type Taxonomy } from './data';
 
 export function Brand({ studio = false, href = './' }: { studio?: boolean; href?: string }) {
@@ -9,17 +9,25 @@ export function Brand({ studio = false, href = './' }: { studio?: boolean; href?
   </a>;
 }
 
-export function ModeDock({ playing, onChange }: { playing: boolean; onChange: (playing: boolean) => void }) {
-  return <nav className={`mode-dock${playing ? ' is-dark' : ''}`}
-    style={{ '--dock-index': playing ? 0 : 1 } as CSSProperties} aria-label="浏览方式">
-    <span className="mode-dock-thumb" aria-hidden="true" />
-    <button type="button" aria-pressed={playing} onClick={() => { if (!playing) onChange(true); }}>
-      <Sparkles size={17} /> <span>随心选</span>
+export function ModeDock({ playing, onChange, onShuffle }: {
+  playing: boolean; onChange: (playing: boolean) => void; onShuffle: () => boolean;
+}) {
+  const [spin, setSpin] = useState(0);
+  return <div className={`browse-dock${playing ? ' is-dark' : ''}`}>
+    <nav className="mode-dock" style={{ '--dock-index': playing ? 0 : 1 } as CSSProperties} aria-label="浏览方式">
+      <span className="mode-dock-thumb" aria-hidden="true" />
+      <button type="button" aria-pressed={playing} onClick={() => { if (!playing) onChange(true); }}>
+        <Sparkles size={17} /> <span>随心选</span>
+      </button>
+      <button type="button" aria-pressed={!playing} onClick={() => { if (playing) onChange(false); }}>
+        <LayoutGrid size={17} /> <span>细心挑</span>
+      </button>
+    </nav>
+    <button type="button" className="icon-button dock-shuffle" aria-label="刷新显示顺序" title="刷新显示顺序"
+      onClick={() => { if (onShuffle()) setSpin(value => value + 1); }}>
+      <RotateCw key={spin} className={spin ? 'dock-shuffle-spin' : undefined} size={20} aria-hidden="true" />
     </button>
-    <button type="button" aria-pressed={!playing} onClick={() => { if (playing) onChange(false); }}>
-      <LayoutGrid size={17} /> <span>细心挑</span>
-    </button>
-  </nav>;
+  </div>;
 }
 
 export function Swatch({ color, className = '' }: { color: string; className?: string }) {
@@ -119,12 +127,12 @@ export function SourceLink({ href, iconOnly = false, className = '' }: {
   </a>;
 }
 
-export function TagOptions({ catalog, values, onChange, keys = dimensions }: {
-  catalog: Catalog; values: Taxonomy; onChange: (values: Taxonomy) => void; keys?: readonly Dimension[];
+export function TagOptions({ catalog, values, onChange, keys = dimensions, hideLegends = false }: {
+  catalog: Catalog; values: Taxonomy; onChange: (values: Taxonomy) => void; keys?: readonly Dimension[]; hideLegends?: boolean;
 }) {
   return <div className="tag-groups">
     {keys.map(key => <fieldset key={key}>
-      <legend>{catalog[key].label}</legend>
+      <legend className={hideLegends ? 'sr-only' : undefined}>{catalog[key].label}</legend>
       <div className="pills">
         {catalog[key].options.map(option => <button type="button" className="pill"
           key={option.label} aria-pressed={values[key].includes(option.label)}

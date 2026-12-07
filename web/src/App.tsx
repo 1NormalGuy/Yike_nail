@@ -7,7 +7,7 @@ import {
 } from './data';
 import { Detail } from './Detail';
 import { Feed, type FeedSession, type FeedStart } from './Feed';
-import { Gallery, newGalleryOrder, type GalleryListState } from './Gallery';
+import { Gallery, newGalleryOrder, type GalleryHandle, type GalleryListState } from './Gallery';
 import type { RatedAction, VisionIndex } from './recommend';
 import {
   readSwipeFeedback, releaseSwipeWish, SWIPE_FEEDBACK_KEY, toggleSwipeRating, type SwipeFeedback,
@@ -79,12 +79,13 @@ export function App({ loadHeadingFont }: { loadHeadingFont: () => void }) {
   const [notice, setNotice] = useState('');
   const [error, setError] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const [galleryOrder] = useState(newGalleryOrder);
-  const [narrowViewport, setNarrowViewport] = useState(() => matchMedia(MOBILE_LAYOUT).matches);
+  const [galleryOrders, setGalleryOrders] = useState(() => ({ library: newGalleryOrder(), wishes: newGalleryOrder() }));
   const [stageEntering, setStageEntering] = useState(false);
   const feed = useRef<FeedSession>({});
-  const galleryList = useRef<(() => GalleryListState) | null>(null);
-  const rememberedGallery = useRef<{ filters: Filters; list?: GalleryListState } | undefined>(undefined);
+  const gallery = useRef<GalleryHandle | null>(null);
+  const feedShuffle = useRef<(() => boolean) | null>(null);
+  const rememberedGalleries = useRef<Partial<Record<'library' | 'wishes', { filters: Filters; list?: GalleryListState }>>>({});
+  const lastGalleryWish = useRef(false);
   const pendingSwitch = useRef<ViewTransition | undefined>(undefined);
   const returning = useRef(false);
   const feedbackPersisted = useRef(true);
@@ -99,22 +100,6 @@ export function App({ loadHeadingFont }: { loadHeadingFont: () => void }) {
     if (nail && image) return { ...nail, images: [image], wishlisted: wishedByStudio(nail, image) };
   }, [data, entryBatch, route.nailId, route.photoId]);
   const detailImage = detailNail?.images.find(image => imageId(image) === route.photoId) ?? detailNail?.images[0];
-  const darkStatusBar = route.baseView === 'feed' && !(narrowViewport && detailNail && detailImage);
-
-  useEffect(() => {
-    const viewport = matchMedia(MOBILE_LAYOUT);
-    const update = () => setNarrowViewport(viewport.matches);
-    update();
-    viewport.addEventListener('change', update);
-    return () => viewport.removeEventListener('change', update);
-  }, []);
-
-  useLayoutEffect(() => {
-    const color = darkStatusBar ? '#1B1513' : '#FBF6F1';
-    const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
-    if (meta && meta.content !== color) meta.content = color;
-    document.documentElement.dataset.stage = darkStatusBar ? 'dark' : 'light';
-  }, [darkStatusBar]);
 
   const onFirstPhoto = useCallback(() => {
     firstPhotoSettled.current = true;
@@ -269,7 +254,7 @@ export function App({ loadHeadingFont }: { loadHeadingFont: () => void }) {
   }, [latestFeedback, persistFeedback, persistWishes, wishes]);
 
   const rememberList = useCallback(() => {
-    const list = galleryList.current?.();
+    const list = gallery.current?.snapshot();
     if (list) history.replaceState(browseState({ ...entry(), list }), '');
   }, []);
 
@@ -279,10 +264,14 @@ export function App({ loadHeadingFont }: { loadHeadingFont: () => void }) {
     const currentRoute = readLocation();
     if (currentRoute.baseView === 'gallery') {
       if (!currentRoute.nailId) rememberList();
-      rememberedGallery.current = { filters: currentRoute.filters, list: entry().list };
+      lastGalleryWish.current = currentRoute.filters.wish;
+      rememberedGalleries.current[currentRoute.filters.wish ? 'wishes' : 'library'] = {
+        filters: currentRoute.filters, list: entry().list,
+      };
     }
-    const restored = base === 'gallery' && !options.wish ? rememberedGallery.current : undefined;
-    const filters = restored?.filters ?? { ...emptyFilters(), wish: Boolean(options.wish) };
+    const wish = base === 'gallery' && (options.wish ?? lastGalleryWish.current);
+    const restored = base === 'gallery' ? rememberedGalleries.current[wish ? 'wishes' : 'library'] : undefined;
+    const filters = restored?.filters ?? { ...emptyFilters(), wish };
     const applySwitch = (animate: boolean) => {
       updateUrl(params => {
         params.set('mode', base);
@@ -308,6 +297,11 @@ export function App({ loadHeadingFont }: { loadHeadingFont: () => void }) {
   }, [rememberList]);
 
   const openWishGallery = useCallback(() => switchView('gallery', { wish: true }), [switchView]);
+  const switchGalleryScope = useCallback((wish: boolean) => switchView('gallery', { wish }), [switchView]);
+  const shuffleGallery = useCallback((first: string, wish: boolean) => {
+    const order = newGalleryOrder(first);
+    setGalleryOrders(current => ({ ...current, [wish ? 'wishes' : 'library']: order }));
+  }, []);
 
   const changeFilters = useCallback((filters: Filters) => {
     updateUrl(params => writeFilters(params, filters), true);
@@ -341,19 +335,21 @@ export function App({ loadHeadingFont }: { loadHeadingFont: () => void }) {
   }
 
   const wished = useMemo(() => new Set(wishes), [wishes]);
+  const playing = route.baseView === 'feed';
 
   return <>
-    <div key={route.baseView} className={stageEntering ? 'stage-entering' : undefined}>
-      {route.baseView === 'gallery'
+    <div key={!playing && route.filters.wish ? 'wishes' : route.baseView} className={stageEntering ? 'stage-entering' : undefined}>
+      {!playing
         ? <Gallery data={data} vision={vision} error={error} onRetry={retry} filters={route.filters} wishes={wished}
-            galleryOrder={galleryOrder} list={route.list} onOpen={openDetail} onWish={toggleWish} listRef={galleryList}
-            onFilters={changeFilters} />
+            galleryOrder={galleryOrders[route.filters.wish ? 'wishes' : 'library']} list={route.list}
+            onOpen={openDetail} onWish={toggleWish} galleryRef={gallery}
+            onFilters={changeFilters} onScopeChange={switchGalleryScope} onShuffle={shuffleGallery} />
         : <Feed items={data?.library.items ?? entryBatch?.items} vision={data ? vision : entryBatch?.vision}
             catalogReady={Boolean(data)} entryCard={entryBatch?.firstKey} entryAhead={entryBatch?.ahead}
             entryRevision={data?.library.updatedAt === swipeEntry?.updatedAt ? swipeEntry?.revision : undefined}
             onFirstPhoto={onFirstPhoto} wishes={wishes} feedback={feedback}
             onFeedback={persistFeedback} onRate={rateSwipe}
-            session={feed.current} start={route.feedStart} error={error} onRetry={retry}
+            session={feed.current} start={route.feedStart} error={error} onRetry={retry} shuffleRef={feedShuffle}
             onOpen={openDetail} onWishGallery={openWishGallery} />}
     </div>
 
@@ -368,8 +364,13 @@ export function App({ loadHeadingFont }: { loadHeadingFont: () => void }) {
         updateUrl(params => params.set('photo', imageId(image)), true);
         switchView('feed', { start: { nailId: detailNail.id, imageId: imageId(image), token: Date.now() } });
       } : undefined} />}
-    <div className={`mode-dock-scrim${route.baseView === 'feed' ? ' is-dark' : ''}`} aria-hidden="true" />
-    <ModeDock playing={route.baseView === 'feed'} onChange={playing => switchView(playing ? 'feed' : 'gallery')} />
+    <div className={`mode-dock-scrim${playing ? ' is-dark' : ''}`} aria-hidden="true" />
+    <ModeDock playing={playing} onChange={nextPlaying => switchView(nextPlaying ? 'feed' : 'gallery')}
+      onShuffle={() => {
+        const changed = playing ? feedShuffle.current?.() : gallery.current?.shuffle();
+        setNotice(changed ? '' : '当前没有其他图片可换顺序');
+        return Boolean(changed);
+      }} />
     <div className="toast-region gallery-toast" role="status">{notice && <div className="toast">{notice}</div>}</div>
   </>;
 }
