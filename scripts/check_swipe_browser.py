@@ -38,7 +38,7 @@ def expect_rating(page, photo, rating, caption):
 def open_feed(page, url, screenshots, name, cards=2):
     page.route("**/data/vision.json", lambda route: route.fulfill(status=404, body="missing"))
     page.goto(url)
-    expect(page.get_by_role("main", name="随心选")).to_be_visible()
+    expect(page.get_by_role("main", name="随心选")).to_have_attribute("data-catalog-ready", "true")
     expect(page.locator("dialog, .masonry, .swipe-actions")).to_have_count(0)
     expect(page.locator(".swipe-card")).to_have_count(cards)
     expect(page.locator(TOP + " img")).to_have_count(1)
@@ -294,6 +294,77 @@ def last_card(browser, url, errors):
     context.close()
 
 
+def startup(browser, url, errors):
+    context = browser.new_context(viewport={"width": 393, "height": 852}, has_touch=True, is_mobile=True)
+    page = context.new_page()
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.add_init_script("""(() => {
+        const load = window.fetch.bind(window);
+        const released = new Promise(resolve => { window.releaseCatalog = resolve; });
+        window.fetch = (input, options) => {
+            const path = new URL(input instanceof Request ? input.url : input, location.href).pathname;
+            return /\\/data\\/(nails|vision)\\.json$/.test(path)
+                ? released.then(() => load(input, options)) : load(input, options);
+        };
+    })();""")
+    page.goto(url)
+    stage = page.get_by_role("main", name="随心选")
+    expect(stage).to_have_attribute("data-catalog-ready", "false")
+    expect(page.locator(TOP + " .photo.loaded img")).to_be_visible()
+    first = current(page)
+    page.wait_for_function("""() => new Set(performance.getEntriesByType('resource')
+        .filter(entry => new URL(entry.name).pathname.includes('/media/nails/')).map(entry => entry.name)).size >= 5""")
+    swipe = touch_drag(context, page)
+    second = current(page, NEXT)
+    swipe(130, 0)
+    expect_rating(page, second, "neutral", "未评价")
+    for _ in range(2):
+        upcoming = current(page, NEXT)
+        swipe(0, -145)
+        expect_rating(page, upcoming, "neutral", "未评价")
+        expect(page.locator(TOP + " .photo.loaded img")).to_be_visible()
+    viewing = current(page)
+    page.evaluate("window.releaseCatalog()")
+    expect(stage).to_have_attribute("data-catalog-ready", "true")
+    expect_rating(page, viewing, "neutral", "未评价")
+    page.wait_for_function("Boolean(localStorage.getItem('yike-swipe-entry-v1'))")
+    page.reload()
+    expect(stage).to_have_attribute("data-catalog-ready", "false")
+    expect_rating(page, viewing, "neutral", "未评价")
+    expect(page.locator(TOP + " .photo.loaded img")).to_be_visible()
+    page.evaluate("window.releaseCatalog()")
+    expect(stage).to_have_attribute("data-catalog-ready", "true")
+    for _ in range(3):
+        swipe(0, 145)
+    expect_rating(page, first, "like", "已喜欢")
+
+    legacy = page.evaluate("""async () => {
+        const seed = JSON.parse(document.getElementById('yike-swipe-entry').textContent);
+        const seeded = new Set(seed.items.map(note => note.id));
+        const library = await fetch('./data/nails.json').then(response => response.json());
+        const index = await fetch('./data/vision.json').then(response => response.json());
+        for (const note of library.items) {
+            if (seeded.has(note.id)) continue;
+            const image = note.images.find(photo => index.items[photo.imageId || photo.src]?.rep);
+            if (!image) continue;
+            const id = image.imageId || image.src;
+            localStorage.removeItem('yike-swipe-entry-v1');
+            localStorage.setItem('yike-swipe-queue-v1', JSON.stringify({
+                version: 1, keys: [JSON.stringify([note.id, id])], currentIndex: 0, exploreBoostSteps: 0,
+            }));
+            return id;
+        }
+    }""")
+    assert legacy
+    page.reload()
+    expect(stage).to_have_attribute("data-catalog-ready", "false")
+    expect(page.locator(TOP)).to_have_attribute("data-photo", legacy)
+    expect(page.locator(TOP + " .photo.loaded img")).to_be_visible()
+    page.wait_for_function("""() => performance.getEntriesByType('resource')
+        .some(entry => new URL(entry.name).pathname.includes('/data/swipe-entry/'))""")
+    context.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--url", default="http://127.0.0.1:5173/")
@@ -308,8 +379,9 @@ def main():
             desktop(browser, args.url, args.screenshots, errors)
             touch(browser, args.url, args.screenshots, errors)
             last_card(browser, args.url, errors)
+            startup(browser, args.url, errors)
             assert not errors, errors
-    print("Passed: lateral exits, gesture axis locking, rating history, wheel navigation, reload, image preload and boundaries.")
+    print("Passed: early first photo, four images ahead, catalog handoff, rating history, gesture axis locking and boundaries.")
 
 
 if __name__ == "__main__":

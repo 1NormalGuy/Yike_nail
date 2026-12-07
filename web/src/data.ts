@@ -49,14 +49,14 @@ export function asset(path: string) {
   return `${import.meta.env.BASE_URL}${path}`;
 }
 
-export async function readData<T>(name: string, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(asset(`data/${name}.json`), { signal, cache: 'no-cache' });
+export async function readData<T>(name: string, signal?: AbortSignal, priority?: RequestPriority): Promise<T> {
+  const response = await fetch(asset(`data/${name}.json`), { signal, cache: 'no-cache', priority });
   if (!response.ok) throw new Error('加载失败');
   return response.json() as Promise<T>;
 }
 
-export async function readOptionalData<T>(name: string, signal?: AbortSignal): Promise<T | undefined> {
-  const response = await fetch(asset(`data/${name}.json`), { signal, cache: 'no-cache' });
+export async function readOptionalData<T>(name: string, signal?: AbortSignal, priority?: RequestPriority): Promise<T | undefined> {
+  const response = await fetch(asset(`data/${name}.json`), { signal, cache: 'no-cache', priority });
   if (response.status === 404) return undefined;
   if (!response.ok) throw new Error('加载失败');
   return response.json() as Promise<T>;

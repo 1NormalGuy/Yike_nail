@@ -346,7 +346,7 @@ button.pill:hover { border-color: var(--border-mist); color: var(--ink-primary);
 .swipe-picture:disabled { opacity: 1; }
 .swipe-picture:focus-visible { outline-offset: -4px; }
 .swipe-picture .photo { width: 100%; height: 100%; aspect-ratio: auto; border-radius: 0; background: #211916; }
-.swipe-picture .photo img { object-fit: contain; user-select: none; -webkit-user-drag: none; }
+.swipe-picture .photo img { object-fit: contain; user-select: none; -webkit-user-drag: none; transition-duration: 120ms; }
 .swipe-source {
   position: absolute; inset: auto 8px 8px; display: flex; align-items: center; justify-content: space-between;
   pointer-events: none;

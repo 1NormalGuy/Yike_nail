@@ -5,9 +5,11 @@ import { VISION_VOCAB, type ClusterCard, type RatedAction, type VisionVocab } fr
 import type { CardRating } from './swipe';
 import { Photo, SourceLink } from './ui';
 
-export function FeedCard({ card, position, rating, vocab = VISION_VOCAB, style, dragging, stamp, surface, onOpen }: {
+export function FeedCard({ card, position, rating, vocab = VISION_VOCAB, style, dragging, stamp, surface, onOpen,
+  catalogReady, loadPhoto, onPhotoSettled }: {
   card: ClusterCard; position: -1 | 0 | 1; rating: CardRating; vocab?: VisionVocab; style?: CSSProperties; dragging?: boolean;
   stamp?: { action: RatedAction; cancel: boolean; opacity: number }; surface?: HTMLAttributes<HTMLButtonElement>; onOpen?: () => void;
+  catalogReady: boolean; loadPhoto: boolean; onPhotoSettled?: () => void;
 }) {
   const { nail, vision } = card;
   const active = position === 0;
@@ -22,7 +24,8 @@ export function FeedCard({ card, position, rating, vocab = VISION_VOCAB, style, 
     <div className="swipe-media">
       <button type="button" className="swipe-picture" aria-label={`查看原帖，${nail.title}`}
         disabled={!active} tabIndex={active ? undefined : -1} {...surface}>
-        <Photo key={card.image.src} image={card.image} alt={active ? nail.title : ''} eager predecode />
+        {(active || loadPhoto) && <Photo key={card.image.src} image={card.image} alt={active ? nail.title : ''}
+          eager predecode priority={position >= 0 ? 'high' : 'low'} onSettled={onPhotoSettled} />}
       </button>
       <span className={`swipe-rating is-${rating}`} aria-hidden={Boolean(stamp) || undefined} hidden={Boolean(stamp)}>
         {rating === 'like' && <Heart size={13} fill="currentColor" />}
@@ -35,7 +38,7 @@ export function FeedCard({ card, position, rating, vocab = VISION_VOCAB, style, 
       </div>}
       {active && <div className="swipe-source">
         <button type="button" className="button" onClick={onOpen}>
-          <Images size={15} /> 原帖 {nail.images.length} 图
+          <Images size={15} /> {catalogReady ? `原帖 ${nail.images.length} 图` : '原帖'}
         </button>
         <SourceLink href={nail.sourceUrl} iconOnly />
       </div>}

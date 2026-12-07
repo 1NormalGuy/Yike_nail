@@ -1,11 +1,11 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
 import { Heart, PanelsTopLeft, RotateCcw, Shuffle, Sparkles } from 'lucide-react';
-import { getStored, setStored, wishKey, type Nail, type NailImage } from './data';
+import { getStored, photoAsset, setStored, wishKey, type Nail, type NailImage } from './data';
 import { FeedCard } from './FeedCard';
-import { buildClusterCandidates, tasteRecipe, type RatedAction, type TasteProfileState, type VisionIndex } from './recommend';
+import { buildClusterCandidates, tasteRecipe, type ClusterCard, type RatedAction, type TasteProfileState, type VisionIndex } from './recommend';
 import {
-  emptySwipeFeedback, emptySwipeQueue, indexPhotos, initializeSwipe, previewNext, ratingFor,
-  readSwipeQueue, reconcileSwipeQueue, SWIPE_QUEUE_KEY, tasteFromFeedback,
+  emptySwipeFeedback, emptySwipeQueue, indexPhotos, initializeSwipe, packSwipeBatch, previewNext, ratingFor,
+  readSwipeQueue, reconcileSwipeQueue, SWIPE_ENTRY_KEY, SWIPE_QUEUE_KEY, tasteFromFeedback,
   type CardRating, type SwipeFeedback, type SwipeQueue,
 } from './swipe';
 import { Brand, CloseButton, Dialog, ModeDock } from './ui';
@@ -18,9 +18,10 @@ const AXIS_LOCK_DISTANCE = 28;
 const AXIS_DOMINANCE = 1.55;
 const WHEEL_IDLE_MS = 140;
 const WHEEL_THRESHOLD = 28;
+const LOOKAHEAD = 4;
 
 export interface FeedStart { nailId: string; imageId: string; token: number }
-export interface FeedSession { queue?: SwipeQueue }
+export interface FeedSession { queue?: SwipeQueue; ahead?: string[] }
 
 type Axis = 'x' | 'y';
 type Direction = -1 | 1;
@@ -83,9 +84,10 @@ function Recipe({ profile, onClose, onExplore, onReset }: {
   </Dialog>;
 }
 
-export function Feed({ items, vision, wishes, feedback, onFeedback, onRate, session, start, error, onRetry, onOpen,
-  onGallery, onWishGallery }: {
+export function Feed({ items, vision, catalogReady, entryCard, entryAhead, entryRevision, onFirstPhoto, wishes,
+  feedback, onFeedback, onRate, session, start, error, onRetry, onOpen, onGallery, onWishGallery }: {
   items?: Nail[]; vision?: VisionIndex; wishes: string[]; feedback?: SwipeFeedback;
+  catalogReady: boolean; entryCard?: string; entryAhead?: string[]; entryRevision?: string; onFirstPhoto: () => void;
   onFeedback: (feedback: SwipeFeedback) => void;
   onRate: (key: string, action: RatedAction, dwellMs: number) => CardRating | undefined;
   session: FeedSession; start?: FeedStart; error: boolean; onRetry: () => void;
@@ -93,7 +95,16 @@ export function Feed({ items, vision, wishes, feedback, onFeedback, onRate, sess
 }) {
   const candidates = useMemo(() => buildClusterCandidates(items ?? [], vision), [items, vision]);
   const cards = useMemo(() => indexPhotos(candidates, vision), [candidates, vision]);
-  const [queue, setQueue] = useState(() => session.queue ?? readSwipeQueue() ?? emptySwipeQueue());
+  const [queue, setQueue] = useState(() => {
+    const saved = session.queue ?? readSwipeQueue() ?? emptySwipeQueue();
+    return saved.keys.length || !entryCard ? saved : { ...saved, keys: [entryCard] };
+  });
+  const [previewKeys, setPreviewKeys] = useState(() => session.ahead ?? entryAhead ?? []);
+  const [firstPhotoReady, setFirstPhotoReady] = useState(false);
+  const markFirstPhotoReady = useCallback(() => {
+    setFirstPhotoReady(true);
+    onFirstPhoto();
+  }, [onFirstPhoto]);
   const [motion, setMotion] = useState<CardMotion>();
   const [recipeOpen, setRecipeOpen] = useState(false);
   const [hint, setHint] = useState(() => !getStored(HINT_KEY, false));
@@ -107,17 +118,89 @@ export function Feed({ items, vision, wishes, feedback, onFeedback, onRate, sess
   const animationTimer = useRef<number | undefined>(undefined);
   const edgeTimer = useRef<number | undefined>(undefined);
   const shownAt = useRef(0);
+  const preloaded = useRef(new Map<string, HTMLImageElement>());
   const currentKey = queue.keys[queue.currentIndex];
   const current = cards.get(currentKey);
   const previous = cards.get(queue.keys[queue.currentIndex - 1]);
   const profile = useMemo(() => feedback && tasteFromFeedback(feedback, cards), [feedback, cards]);
   const drag = motion?.phase === 'drag' ? motion : undefined;
   const animation = motion?.phase !== 'drag' ? motion : undefined;
+  const previews = useMemo(() => {
+    const seen = new Set(queue.keys.map(key => cards.get(key)?.clusterKey));
+    const result: ClusterCard[] = [];
+    for (const key of previewKeys) {
+      const card = cards.get(key);
+      if (!card || seen.has(card.clusterKey)) continue;
+      seen.add(card.clusterKey);
+      result.push(card);
+    }
+    return result;
+  }, [cards, previewKeys, queue.keys]);
   // A new rating can change the preview. Keep the preloaded destination through the slide.
   const nextKey = (animation?.phase === 'advance' ? animation.queue : queue).keys[queue.currentIndex + 1];
-  const upcoming = useMemo(() => cards.get(nextKey)
+  const upcoming = useMemo(() => nextKey ? cards.get(nextKey) : previews[0]
     ?? (current && profile && feedback ? previewNext(queue, candidates, cards, profile, feedback) : undefined),
-  [nextKey, queue, cards, candidates, current, profile, feedback]);
+  [nextKey, previews, queue, cards, candidates, current, profile, feedback]);
+  const forward = useMemo(() => {
+    const history = queue.keys.slice(queue.currentIndex + 1, queue.currentIndex + 1 + LOOKAHEAD)
+      .flatMap(key => { const card = cards.get(key); return card ? [card] : []; });
+    return [...history, ...(previews.length ? previews : !history.length && upcoming ? [upcoming] : [])].slice(0, LOOKAHEAD);
+  }, [queue.currentIndex, queue.keys, cards, previews, upcoming]);
+
+  useEffect(() => {
+    if (!firstPhotoReady || !current || !profile || !feedback || animation) return;
+    const needed = LOOKAHEAD - (queue.keys.length - queue.currentIndex - 1);
+    if (previews.length >= needed) return;
+    const fill = () => {
+      const staged = previews.length ? previews : !nextKey && upcoming ? [upcoming] : [];
+      const keys = staged.map(card => wishKey(card.nail, card.image));
+      const projected: SwipeQueue = { ...queue, keys: [...queue.keys, ...keys], currentIndex: queue.keys.length + keys.length - 1 };
+      while (keys.length < needed) {
+        const next = previewNext(projected, candidates, cards, profile, feedback);
+        if (!next) break;
+        const key = wishKey(next.nail, next.image);
+        keys.push(key);
+        projected.keys.push(key);
+        projected.currentIndex++;
+        projected.exploreBoostSteps = Math.max(0, projected.exploreBoostSteps - 1);
+      }
+      if (previewKeys.length === keys.length && previewKeys.every((key, index) => key === keys[index])) return;
+      session.ahead = keys;
+      setPreviewKeys(keys);
+    };
+    const idle = window.requestIdleCallback?.(fill, { timeout: 200 });
+    if (idle !== undefined) return () => window.cancelIdleCallback(idle);
+    const timer = window.setTimeout(fill, 0);
+    return () => window.clearTimeout(timer);
+  }, [firstPhotoReady, current, profile, feedback, animation, queue, previews, previewKeys, nextKey, upcoming, candidates, cards, session]);
+
+  useEffect(() => {
+    if (!firstPhotoReady) return;
+    const urls = forward.map(card => photoAsset(card.image));
+    const keep = new Set(urls);
+    if (current) keep.add(photoAsset(current.image));
+    if (previous) keep.add(photoAsset(previous.image));
+    for (const url of preloaded.current.keys()) {
+      if (!keep.has(url)) preloaded.current.delete(url);
+    }
+    for (const url of urls) {
+      if (preloaded.current.has(url)) continue;
+      const image = new Image();
+      image.fetchPriority = 'low';
+      image.decoding = 'async';
+      image.src = url;
+      preloaded.current.set(url, image);
+      void image.decode?.().catch(() => {
+        if (preloaded.current.get(url) === image) preloaded.current.delete(url);
+      });
+    }
+  }, [firstPhotoReady, forward, current, previous]);
+
+  useEffect(() => {
+    if (!firstPhotoReady || !entryRevision || !current || animation) return;
+    const batch = packSwipeBatch(previous ? [current, previous, ...forward] : [current, ...forward], vision);
+    setStored(SWIPE_ENTRY_KEY, { revision: entryRevision, ...batch, ahead: forward.map(card => wishKey(card.nail, card.image)) });
+  }, [firstPhotoReady, entryRevision, current, previous, forward, vision, animation]);
 
   function remember(next: SwipeQueue) {
     session.queue = next;
@@ -134,12 +217,16 @@ export function Feed({ items, vision, wishes, feedback, onFeedback, onRate, sess
     let next = session.queue ?? queue;
     let preferences = feedback;
     if (!preferences) {
-      const migrated = initializeSwipe(items, vision, wishes, candidates);
-      preferences = migrated.feedback;
-      if (!next.keys.length) next = migrated.queue;
+      if (catalogReady) {
+        const migrated = initializeSwipe(items, vision, wishes, candidates);
+        preferences = migrated.feedback;
+        if (!next.keys.length) next = migrated.queue;
+      } else {
+        preferences = emptySwipeFeedback();
+      }
       onFeedback(preferences);
     }
-    next = reconcileSwipeQueue(next, cards);
+    if (catalogReady) next = reconcileSwipeQueue(next, cards);
     if (start && start.token !== next.startToken) {
       const key = JSON.stringify([start.nailId, start.imageId]);
       if (cards.has(key)) {
@@ -161,7 +248,7 @@ export function Feed({ items, vision, wishes, feedback, onFeedback, onRate, sess
       setMotion(undefined);
     }
     if (next !== queue || !session.queue) showQueue(next);
-  }, [items, cards, start?.token, feedback, motion?.phase]);
+  }, [items, cards, catalogReady, start?.token, feedback, motion?.phase]);
 
   useLayoutEffect(() => { shownAt.current = performance.now(); }, [currentKey]);
 
@@ -177,7 +264,8 @@ export function Feed({ items, vision, wishes, feedback, onFeedback, onRate, sess
   }
 
   function announceEdge(offset: Direction, ratingMessage?: string) {
-    const text = offset < 0 ? '已经是第一张' : '已经是最后一张';
+    const text = offset < 0 ? '已经是第一张'
+      : catalogReady ? '已经是最后一张' : '更多款式正在加载';
     setEdgeMessage(text);
     setAnnouncement(ratingMessage ? `${ratingMessage}。${text}` : text);
     window.clearTimeout(edgeTimer.current);
@@ -211,6 +299,7 @@ export function Feed({ items, vision, wishes, feedback, onFeedback, onRate, sess
     const neighbor = offset === 1 ? upcoming : previous;
     if (!neighbor) {
       returnCard();
+      if (offset === 1 && !catalogReady && error) onRetry();
       announceEdge(offset, rating?.message);
       return;
     }
@@ -373,7 +462,7 @@ export function Feed({ items, vision, wishes, feedback, onFeedback, onRate, sess
       </div>
     </header>
 
-    <main className="swipe-stage" aria-label="随心选" data-current-index={queue.currentIndex}>
+    <main className="swipe-stage" aria-label="随心选" data-current-index={queue.currentIndex} data-catalog-ready={catalogReady}>
       {current ? <>
         <div className="swipe-stack" data-sliding={Boolean(animation) || undefined}
           onTransitionEnd={event => {
@@ -387,7 +476,8 @@ export function Feed({ items, vision, wishes, feedback, onFeedback, onRate, sess
             const key = wishKey(card.nail, card.image);
             return <FeedCard key={key} card={card} position={position} vocab={vision?.vocab} rating={ratingFor(feedback, key)}
               stamp={position === 0 ? stamp : undefined} style={cardStyle(position)}
-              dragging={Boolean(drag)} onOpen={open}
+              dragging={Boolean(drag)} onOpen={open} catalogReady={catalogReady} loadPhoto={firstPhotoReady}
+              onPhotoSettled={position === 0 && !firstPhotoReady ? markFirstPhotoReady : undefined}
               surface={position === 0 ? {
                 onPointerDown: begin, onPointerMove: move, onPointerUp: end,
                 onPointerCancel: event => end(event, true),
@@ -411,11 +501,15 @@ export function Feed({ items, vision, wishes, feedback, onFeedback, onRate, sess
     <div role="status" className="sr-only">{announcement}</div>
     <ModeDock playing onChange={onGallery} />
     {recipeOpen && profile && <Recipe profile={profile} onClose={() => setRecipeOpen(false)} onReset={() => {
+      session.ahead = [];
+      setPreviewKeys([]);
       onFeedback(emptySwipeFeedback());
       showQueue({ ...queue, exploreBoostSteps: 0 });
       setRecipeOpen(false);
       setAnnouncement('已重置偏好');
     }} onExplore={() => {
+      session.ahead = [];
+      setPreviewKeys([]);
       showQueue({ ...queue, exploreBoostSteps: 8 });
       setRecipeOpen(false);
       setAnnouncement('接下来八张新卡会多探索不同款式');

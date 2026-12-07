@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   emptyFilters, filtersFromUrl, getStored, imageId, readData, readOptionalData, setStored,
   toggleValue, updateUrl, wishedByStudio, wishKey, writeFilters,
@@ -67,6 +67,8 @@ function migrateWishes(items: Nail[]) {
 
 export function App() {
   const [route, setRoute] = useState(readLocation);
+  const [swipeEntry] = useState(() => window.__yikeSwipeEntry);
+  const [entryBatch, setEntryBatch] = useState(swipeEntry?.batch);
   const [data, setData] = useState<{ library: Library; catalog: Catalog }>();
   const [vision, setVision] = useState<VisionIndex>();
   const [wishes, setWishes] = useState(() => storedWishes(WISH_KEY));
@@ -79,6 +81,24 @@ export function App() {
   const rememberedGallery = useRef<{ filters: Filters; list?: GalleryListState } | undefined>(undefined);
   const returning = useRef(false);
   const feedbackPersisted = useRef(true);
+  const loadCatalog = useRef<(() => void) | undefined>(undefined);
+  const firstPhotoSettled = useRef(false);
+
+  const onFirstPhoto = useCallback(() => {
+    firstPhotoSettled.current = true;
+    loadCatalog.current?.();
+  }, []);
+
+  useEffect(() => {
+    if (!swipeEntry?.pending) return;
+    let active = true;
+    void swipeEntry.pending.then(batch => {
+      if (!active) return;
+      if (batch) setEntryBatch(batch);
+      else loadCatalog.current?.();
+    });
+    return () => { active = false; };
+  }, [swipeEntry]);
 
   useEffect(() => {
     const syncLocation = () => { returning.current = false; setRoute(readLocation()); };
@@ -109,35 +129,54 @@ export function App() {
     const { signal } = request;
     let catalog: Catalog | undefined;
     let loading = false;
+    let started = false;
+    const priority = swipeEntry?.batch || swipeEntry?.pending ? 'low' : undefined;
     async function refresh() {
       if (loading || signal.aborted) return;
       loading = true;
       try {
         const [library, nextCatalog, index] = await Promise.all([
-          readData<Library>('nails', signal),
-          catalog ?? readData<Catalog>('taxonomy', signal),
-          catalog ? undefined : readOptionalData<VisionIndex>('vision', signal).catch(() => undefined),
+          readData<Library>('nails', signal, priority),
+          catalog ?? readData<Catalog>('taxonomy', signal, priority),
+          catalog ? undefined : readOptionalData<VisionIndex>('vision', signal, priority).catch(() => undefined),
         ]);
         if (signal.aborted) return;
-        if (!catalog) {
-          setWishes(migrateWishes(library.items));
-          setVision(index);
-        }
+        const firstLoad = !catalog;
         catalog = nextCatalog;
-        setData(current => current?.library.updatedAt === library.updatedAt ? current : { library, catalog: nextCatalog });
-        setError(false);
+        startTransition(() => {
+          if (firstLoad) {
+            setWishes(migrateWishes(library.items));
+            setVision(index);
+          }
+          setData(current => current?.library.updatedAt === library.updatedAt ? current : { library, catalog: nextCatalog });
+          setError(false);
+        });
       } catch {
         if (!signal.aborted && !catalog) setError(true);
       } finally {
         loading = false;
       }
     }
-    void refresh();
+    const start = () => {
+      if (started || signal.aborted) return;
+      started = true;
+      void import('@fontsource/noto-serif-sc/600.css').catch(() => {});
+      void refresh();
+    };
+    loadCatalog.current = start;
+    const waitForImage = (swipeEntry?.batch || swipeEntry?.pending) && !firstPhotoSettled.current && attempt === 0;
+    const deadline = waitForImage ? window.setTimeout(start, 900) : undefined;
+    if (!waitForImage) start();
     const timer = __STUDIO__ ? window.setInterval(() => {
-      if (!document.hidden) void refresh();
+      if (!document.hidden && started) void refresh();
     }, 5000) : undefined;
-    return () => { request.abort(); window.clearInterval(timer); };
-  }, [attempt]);
+    return () => {
+      request.abort();
+      window.clearTimeout(deadline);
+      window.clearInterval(timer);
+      loadCatalog.current = undefined;
+    };
+  }, [attempt, swipeEntry]);
 
   useEffect(() => {
     if (!notice) return;
@@ -192,6 +231,7 @@ export function App() {
   }
 
   function switchView(base: 'feed' | 'gallery', options: { wish?: boolean; start?: FeedStart } = {}) {
+    loadCatalog.current?.();
     if (route.baseView === 'gallery') rememberedGallery.current = { filters: route.filters, list: entry().list };
     const restored = base === 'gallery' && !options.wish ? rememberedGallery.current : undefined;
     const filters = restored?.filters ?? { ...emptyFilters(), wish: Boolean(options.wish) };
@@ -205,6 +245,7 @@ export function App() {
   }
 
   function openDetail(nail: Nail, image: NailImage) {
+    loadCatalog.current?.();
     updateUrl(params => {
       params.set('nail', nail.id);
       params.set('photo', imageId(image));
@@ -241,7 +282,10 @@ export function App() {
             setRoute(readLocation());
           }}
           onFeed={() => switchView('feed')} />
-      : <Feed items={data?.library.items} vision={vision} wishes={wishes} feedback={feedback}
+      : <Feed items={data?.library.items ?? entryBatch?.items} vision={data ? vision : entryBatch?.vision}
+          catalogReady={Boolean(data)} entryCard={entryBatch?.firstKey} entryAhead={entryBatch?.ahead}
+          entryRevision={data?.library.updatedAt === swipeEntry?.updatedAt ? swipeEntry?.revision : undefined}
+          onFirstPhoto={onFirstPhoto} wishes={wishes} feedback={feedback}
           onFeedback={persistFeedback} onRate={rateSwipe}
           session={feed.current} start={route.feedStart} error={error} onRetry={retry}
           onOpen={openDetail} onGallery={() => switchView('gallery')} onWishGallery={() => switchView('gallery', { wish: true })} />}

@@ -6,6 +6,7 @@ import {
 
 export const SWIPE_FEEDBACK_KEY = 'yike-swipe-feedback-v1';
 export const SWIPE_QUEUE_KEY = 'yike-swipe-queue-v1';
+export const SWIPE_ENTRY_KEY = 'yike-swipe-entry-v1';
 export type CardRating = 'neutral' | RatedAction;
 
 type Prior = Pick<TasteProfileState, 'posteriors' | 'effectiveSteps' | 'seededFromWishes' | 'recentNegatives'>;
@@ -31,7 +32,44 @@ export interface SwipeQueue {
   startToken?: number;
 }
 
+export interface SwipeBatch {
+  items: Nail[];
+  vision?: VisionIndex;
+}
+
+export interface SwipeEntryBatch extends SwipeBatch {
+  firstKey: string;
+  ahead?: string[];
+}
+
+export interface SwipeEntry {
+  revision: string;
+  updatedAt: string | null;
+  batch?: SwipeEntryBatch;
+  pending?: Promise<SwipeEntryBatch | undefined>;
+}
+
+declare global {
+  interface Window { __yikeSwipeEntry?: SwipeEntry }
+}
+
 type CardsByPhoto = ReadonlyMap<string, ClusterCard>;
+
+export function packSwipeBatch(cards: ClusterCard[], vision?: VisionIndex): SwipeBatch {
+  const notes = new Map<string, Nail>();
+  const labels: VisionIndex['items'] = {};
+  for (const { nail, image, vision: label } of cards) {
+    let note = notes.get(nail.id);
+    if (!note) {
+      note = { ...nail, noteText: '', authorName: '', sourceUrl: '', images: [] };
+      notes.set(nail.id, note);
+    }
+    const id = imageId(image);
+    if (!note.images.some(photo => imageId(photo) === id)) note.images.push(image);
+    if (label) labels[id] = label;
+  }
+  return { items: [...notes.values()], vision: vision && { ...vision, items: labels } };
+}
 
 export function emptySwipeFeedback(): SwipeFeedback {
   return { version: 1, prior: tastePrior(emptyTasteProfile()), ratings: {} };

@@ -1,6 +1,5 @@
 import { lazy, StrictMode, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
-import '@fontsource/noto-serif-sc/600.css';
 import '@fontsource/plus-jakarta-sans/latin-400.css';
 import '@fontsource/plus-jakarta-sans/latin-500.css';
 import '@fontsource/plus-jakarta-sans/latin-600.css';
@@ -13,6 +12,7 @@ declare global { const __STUDIO__: boolean }
 
 const Studio = __STUDIO__ ? lazy(() => import('./studio/Studio')) : null;
 const studioRequested = __STUDIO__ && new URLSearchParams(location.search).has('studio');
+if (studioRequested) void import('@fontsource/noto-serif-sc/600.css').catch(() => {});
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

@@ -59,16 +59,20 @@ export function Palette({ colors, interactive = false }: { colors: string[]; int
   </div>;
 }
 
-export function Photo({ image, alt, eager = false, className = '', predecode = false }: {
+export function Photo({ image, alt, eager = false, className = '', predecode = false, priority, onSettled }: {
   image: NailImage; alt: string; eager?: boolean; className?: string; predecode?: boolean;
+  priority?: 'high' | 'low'; onSettled?: () => void;
 }) {
   const [state, setState] = useState<'loading' | 'loaded' | 'failed'>('loading');
+  useEffect(() => {
+    if (state !== 'loading') onSettled?.();
+  }, [state, onSettled]);
   return <div className={`photo ${state} ${className}`}
     style={{ '--photo-ratio': image.width / image.height, '--photo-color': image.dominantColor } as CSSProperties}>
     {state === 'failed'
       ? <span role="img" aria-label={`${alt}，图片加载失败`} className="photo-error"><ImageOff size={22} /></span>
       : <img src={photoAsset(image)} alt={alt} width={image.width} height={image.height}
-          loading={eager ? 'eager' : 'lazy'} decoding="async"
+          loading={eager ? 'eager' : 'lazy'} decoding="async" fetchPriority={priority}
           onLoad={event => {
             if (predecode && event.currentTarget.decode) void event.currentTarget.decode().finally(() => setState('loaded')).catch(() => {});
             else setState('loaded');
