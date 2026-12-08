@@ -1,0 +1,30 @@
+{
+  "name": "yike-nail-video",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "engines": { "node": ">=22.12.0" },
+  "scripts": {
+    "stage": "python3 scripts/stage_assets.py",
+    "audio": "python3 scripts/generate_audio.py",
+    "studio": "remotion studio src/index.ts",
+    "still": "remotion still src/index.ts YikeNailGuide",
+    "render": "remotion render src/index.ts YikeNailGuide out/yike-nail-guide.mp4 --codec=h264"
+  },
+  "dependencies": {
+    "@fontsource/jetbrains-mono": "^5.2.8",
+    "@fontsource/noto-sans-sc": "^5.2.8",
+    "@fontsource/noto-serif-sc": "^5.2.8",
+    "@fontsource/plus-jakarta-sans": "^5.2.8",
+    "@remotion/cli": "4.0.405",
+    "lucide-react": "^0.577.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "remotion": "4.0.405"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "typescript": "~5.9.3"
+  }
+}
