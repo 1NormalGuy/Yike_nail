@@ -6,12 +6,14 @@ import '@fontsource/plus-jakarta-sans/latin-600.css';
 import '@fontsource/plus-jakarta-sans/latin-700.css';
 import '@fontsource/jetbrains-mono/latin-500.css';
 import { App } from './App';
+import { registerOffline } from './offline';
 import './styles.css';
 
 declare global { const __STUDIO__: boolean }
 
 const Studio = __STUDIO__ ? lazy(() => import('./studio/Studio')) : null;
 const studioRequested = __STUDIO__ && new URLSearchParams(location.search).has('studio');
+if (!studioRequested) registerOffline();
 function loadHeadingFont() {
   void import('@fontsource/noto-serif-sc/600.css').catch(() => {});
 }

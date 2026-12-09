@@ -1,15 +1,13 @@
-import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
-import { Maximize2, Minimize2, Play } from 'lucide-react';
-import { dimensions, imageId, wishedByStudio, type Nail, type NailImage } from './data';
+import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { Maximize2, Minimize2, Play, Share2 } from 'lucide-react';
+import { dimensions, imageId, type Dimension, type Nail, type NailImage } from './data';
+import { useDetailZoom } from './detailZoom';
+import { photoPalette, readPhotoVision } from './photoVision';
 import type { VisionIndex } from './recommend';
 import { Arrow, CloseButton, Dialog, Palette, Photo, SourceLink, Thumbnails, WishButton } from './ui';
+import './detail.css';
 
-interface ImagePointer {
-  x: number;
-  y: number;
-  startX: number;
-  startY: number;
-}
+export type DetailTag = { label: string; dimension?: Dimension | 'colors' };
 
 function NotePreview({ text }: { text: string }) {
   const id = useId();
@@ -31,7 +29,7 @@ function NotePreview({ text }: { text: string }) {
   }, []);
 
   return <div className="detail-note">
-    <div id={id} className="detail-note-preview" data-expanded={expanded}>
+    <div id={id} className="detail-note-preview" data-expanded={expanded} data-long={long}>
       <p className="note-text" ref={paragraph}>{text}</p>
     </div>
     {long && <button type="button" className="text-button" aria-controls={id} aria-expanded={expanded}
@@ -39,23 +37,23 @@ function NotePreview({ text }: { text: string }) {
   </div>;
 }
 
-export function Detail({ nail, startImage, vision, loadingAlbum, onRetryAlbum, isWished, onClose, onWish, onPlay, onImageChange }: {
+export function Detail({ nail, startImage, vision, loadingAlbum, onRetryAlbum, loadingNote, onRetryNote,
+  isWished, onClose, onWish, onPlay, onTag, onImageChange, notice }: {
   nail: Nail; startImage: NailImage; isWished: (image: NailImage) => boolean;
-  vision?: VisionIndex; loadingAlbum: boolean; onRetryAlbum?: () => void;
+  vision?: VisionIndex; loadingAlbum: boolean; onRetryAlbum?: () => void; loadingNote?: boolean; onRetryNote?: () => void;
   onClose: () => void; onWish: (image: NailImage) => void; onPlay?: (image: NailImage) => void;
-  onImageChange: (image: NailImage) => void;
+  onTag?: (tag: DetailTag) => void; onImageChange: (image: NailImage) => void; notice?: ReactNode;
 }) {
   const [selectedId, setSelectedId] = useState(() => imageId(startImage));
   const index = Math.max(0, nail.images.findIndex(image => imageId(image) === selectedId));
+  const image = nail.images[index];
   const [hydrated, setHydrated] = useState(false);
-  const [zoom, setZoom] = useState(1);
-  const [origin, setOrigin] = useState('50% 50%');
+  const [share, setShare] = useState<{ copied: boolean; url: string }>();
   const carousel = useRef<HTMLDivElement>(null);
   const currentIndex = useRef(index);
-  const pointers = useRef(new Map<number, ImagePointer>());
-  const pinch = useRef<{ distance: number; scale: number }>(undefined);
-  const skipClick = useRef(false);
   const imageChange = useRef<{ timer: number; image: NailImage } | undefined>(undefined);
+  const zoom = useDetailZoom(carousel, image);
+  const isZoomed = zoom.view.scale > 1;
 
   useLayoutEffect(() => { currentIndex.current = index; }, [index]);
 
@@ -72,10 +70,11 @@ export function Detail({ nail, startImage, vision, loadingAlbum, onRetryAlbum, i
 
   useEffect(() => () => window.clearTimeout(imageChange.current?.timer), []);
 
-  function resetZoom() {
-    setZoom(1);
-    setOrigin('50% 50%');
-  }
+  useEffect(() => {
+    if (!share?.copied) return;
+    const timer = window.setTimeout(() => setShare(undefined), 2500);
+    return () => window.clearTimeout(timer);
+  }, [share]);
 
   function flushImageChange() {
     const pending = imageChange.current;
@@ -90,7 +89,8 @@ export function Detail({ nail, startImage, vision, loadingAlbum, onRetryAlbum, i
     const image = nail.images[next];
     currentIndex.current = next;
     setSelectedId(imageId(image));
-    resetZoom();
+    setShare(undefined);
+    zoom.reset();
     window.clearTimeout(imageChange.current?.timer);
     imageChange.current = { timer: window.setTimeout(flushImageChange, 180), image };
   }
@@ -105,7 +105,7 @@ export function Detail({ nail, startImage, vision, loadingAlbum, onRetryAlbum, i
     if (!track) return;
     const target = Math.max(0, Math.min(nail.images.length - 1, next));
     const smooth = Math.abs(target - currentIndex.current) === 1 && !matchMedia('(prefers-reduced-motion: reduce)').matches;
-    resetZoom();
+    zoom.reset();
     if (!smooth) select(target);
     track.scrollTo({ left: target * track.clientWidth, behavior: smooth ? 'smooth' : 'instant' });
   }
@@ -135,6 +135,7 @@ export function Detail({ nail, startImage, vision, loadingAlbum, onRetryAlbum, i
   }, [index]);
 
   const handleKey = useEffectEvent((event: KeyboardEvent) => {
+    if (event.target instanceof HTMLInputElement) return;
     if (!event.metaKey && !event.ctrlKey && !event.altKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
       event.preventDefault();
       choose(currentIndex.current + (event.key === 'ArrowRight' ? 1 : -1));
@@ -146,61 +147,65 @@ export function Detail({ nail, startImage, vision, loadingAlbum, onRetryAlbum, i
     return () => window.removeEventListener('keydown', keys);
   }, []);
 
-  function beginPointer(event: PointerEvent<HTMLButtonElement>) {
-    if (event.button !== 0) return;
-    if (!pointers.current.size) skipClick.current = false;
-    const { clientX: x, clientY: y } = event;
-    pointers.current.set(event.pointerId, { x, y, startX: x, startY: y });
-    if (event.pointerType === 'mouse') event.currentTarget.setPointerCapture(event.pointerId);
-    const [a, b] = pointers.current.values();
-    if (a && b && !pinch.current) {
-      pinch.current = { distance: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), scale: zoom };
-      skipClick.current = true;
+  async function shareStyle() {
+    const link = new URL(location.href);
+    link.search = '';
+    link.hash = '';
+    link.searchParams.set('nail', nail.id);
+    link.searchParams.set('photo', imageId(image));
+    const url = link.href;
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: nail.title, url });
+        return;
+      } catch (error) {
+        if (error instanceof Error && error.name === 'AbortError') return;
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(url);
+      setShare({ copied: true, url });
+    } catch {
+      setShare({ copied: false, url });
     }
   }
 
-  function endPointer(event: PointerEvent<HTMLButtonElement>) {
-    pointers.current.delete(event.pointerId);
-    if (pointers.current.size < 2) pinch.current = undefined;
-  }
-
-  function pointerMove(event: PointerEvent<HTMLButtonElement>) {
-    const pointer = pointers.current.get(event.pointerId);
-    if (pointer) {
-      pointer.x = event.clientX;
-      pointer.y = event.clientY;
-      if (Math.hypot(pointer.x - pointer.startX, pointer.y - pointer.startY) > 8) skipClick.current = true;
-    }
-    const [a, b] = pointers.current.values();
-    if (zoom === 1 && !pinch.current) return;
-    const bounds = event.currentTarget.getBoundingClientRect();
-    if (a && b && pinch.current) {
-      const distance = Math.hypot(a.x - b.x, a.y - b.y);
-      setZoom(Math.min(4, Math.max(1, pinch.current.scale * distance / pinch.current.distance)));
-      setOrigin(`${100 * ((a.x + b.x) / 2 - bounds.left) / bounds.width}% ${100 * ((a.y + b.y) / 2 - bounds.top) / bounds.height}%`);
-    } else if (zoom > 1 && (event.pointerType === 'mouse' || pointer)) {
-      setOrigin(`${100 * (event.clientX - bounds.left) / bounds.width}% ${100 * (event.clientY - bounds.top) / bounds.height}%`);
+  const visual = readPhotoVision(image, vision);
+  const labels = visual?.usable ? visual : undefined;
+  const visualTags = {
+    styles: [...labels?.luster.slice(0, 2) ?? [], ...labels?.craft.slice(0, 2) ?? []],
+    shapes: labels?.shape ? [labels.shape] : [],
+    moods: labels?.vibe.slice(0, 1) ?? [],
+  };
+  const tags = new Map<string, DetailTag>();
+  for (const dimension of dimensions) {
+    for (const label of [...nail.taxonomy[dimension].slice(0, 2), ...visualTags[dimension]]) {
+      tags.set(label, { label, dimension });
     }
   }
-
-  const image = nail.images[index];
-  const record = vision?.items[imageId(image)];
-  const visualTags = record && vision ? [
-    vision.vocab.colors[record.pc], record.sc > 0 ? vision.vocab.colors[record.sc] : '',
-    vision.vocab.luster[record.lf[0]], vision.vocab.shape[record.ns],
-    ...record.cr.slice(0, 2).map(craft => vision.vocab.craft[craft]), vision.vocab.vibe[record.vb[0]],
-  ] : [];
-  const tags = [...new Set([...dimensions.flatMap(key => nail.taxonomy[key].slice(0, 2)), ...visualTags].filter(Boolean))];
-  const note = nail.noteText.replace(/#[^#\s]+\[话题\]#?/g, '').trim();
-  const ZoomIcon = zoom > 1 ? Minimize2 : Maximize2;
-  return <Dialog title={nail.title} onClose={() => zoom > 1 ? resetZoom() : close()} onEdgeBack={close}
-    top={<div className="status-bar-veil detail-status-bar-veil" aria-hidden="true" />}
+  for (const label of labels?.colors ?? []) tags.set(label, { label, dimension: 'colors' });
+  const palette = photoPalette(nail, image, labels);
+  const colorDescription = [
+    labels?.colors[0] && `主调 ${labels.colors[0]}`,
+    labels?.colors[1] && `点缀 ${labels.colors[1]}`,
+    labels?.luster.length && `光泽 ${labels.luster.join('、')}`,
+  ].filter(Boolean).join(' · ');
+  const note = nail.noteText?.replace(/#[^#\s]+\[话题\]#?/g, '').trim();
+  const ZoomIcon = isZoomed ? Minimize2 : Maximize2;
+  const { x, y, scale, origin } = zoom.view;
+  const imageTransform = origin ? `scale(${scale})` : `translate3d(${x}px, ${y}px, 0) scale(${scale})`;
+  return <Dialog title={nail.title} onClose={() => isZoomed ? zoom.reset() : close()} onEdgeBack={close}
+    top={<>
+      <div className="status-bar-veil detail-status-bar-veil" aria-hidden="true" />
+      <div className="detail-dismiss"><CloseButton onClose={close} /></div>
+      {share?.copied && <div className="toast-region detail-share-toast" role="status"><div className="toast">已复制款式链接</div></div>}
+      {notice}
+    </>}
     onEnterEnd={() => setHydrated(true)} className={`detail-dialog${hydrated ? '' : ' detail-opening'}`}>
-    <div className="detail-dismiss"><CloseButton onClose={close} /></div>
     <article>
       <div className="detail-media">
         <div className="detail-frame">
-          <div className="detail-carousel" ref={carousel} data-zoomed={zoom > 1} aria-label="美甲图片"
+          <div className="detail-carousel" ref={carousel} data-zoomed={isZoomed} aria-label="美甲图片"
             onDragStart={event => event.preventDefault()}
             onScroll={event => {
               const { scrollLeft, clientWidth } = event.currentTarget;
@@ -211,23 +216,20 @@ export function Detail({ nail, startImage, vision, loadingAlbum, onRetryAlbum, i
               const selected = step === index;
               const showPhoto = selected || (hydrated && Math.abs(step - index) === 1);
               return <button type="button" className="zoom-frame" key={photo.src} tabIndex={selected ? 0 : -1}
-                aria-hidden={!selected} data-zoomed={selected && zoom > 1}
-                aria-label={selected && zoom > 1 ? '退出放大' : `放大美甲图片，第 ${step + 1} 张`}
-                onPointerDown={beginPointer} onPointerMove={pointerMove} onPointerUp={endPointer} onPointerCancel={endPointer}
-                onClick={event => {
-                  if (event.detail && skipClick.current) { skipClick.current = false; return; }
-                  if (!selected) return;
-                  if (zoom > 1) resetZoom();
-                  else setZoom(2);
-                }}>
-                <div className="zoom-image" style={selected && zoom > 1 ? { transform: `scale(${zoom})`, transformOrigin: origin } : undefined}>
+                aria-hidden={!selected} data-zoomed={selected && isZoomed}
+                aria-label={`${selected && isZoomed ? '退出放大' : '放大美甲图片'}，第 ${step + 1} 张`}
+                onPointerDown={selected ? zoom.mouseDown : undefined} onPointerMove={selected ? zoom.mouseMove : undefined}
+                onClick={selected ? zoom.frameClick : undefined}>
+                <div className="zoom-image" data-tracking={selected && zoom.tracking}
+                  style={selected ? { transform: imageTransform, transformOrigin: origin } : undefined}>
                   {showPhoto && <Photo image={photo} alt={`${nail.title}，第 ${step + 1} 张`} eager priority={selected ? 'high' : 'low'} />}
                 </div>
               </button>;
             })}
           </div>
-          <span className="zoom-indicator" aria-hidden="true"><ZoomIcon size={18} /></span>
-          {nail.images.length > 1 && zoom === 1 && <>
+          <button type="button" className="icon-button zoom-indicator" aria-pressed={isZoomed}
+            aria-label={isZoomed ? '缩小图片' : '放大图片'} onClick={() => zoom.toggle()}><ZoomIcon size={18} /></button>
+          {nail.images.length > 1 && !isZoomed && <>
             <Arrow direction="left" onClick={() => choose(index - 1)} disabled={index === 0} />
             <Arrow direction="right" onClick={() => choose(index + 1)} disabled={index === nail.images.length - 1} />
           </>}
@@ -240,15 +242,31 @@ export function Detail({ nail, startImage, vision, loadingAlbum, onRetryAlbum, i
           : <Thumbnails images={nail.images} index={index} hydrated={hydrated} onChoose={choose} />}
         <div className="detail-image-tools">
           <span className="mono muted" aria-live="polite">{index + 1} / {nail.images.length}</span>
-          <WishButton wished={isWished(image)} locked={wishedByStudio(nail, image)} label onClick={() => onWish(image)} />
-          <SourceLink href={nail.sourceUrl} />
+          <WishButton wished={isWished(image)} className="button primary" label onClick={() => onWish(image)} />
+          <button type="button" className="text-button detail-share-button" onClick={() => void shareStyle()}>
+            <Share2 size={16} aria-hidden="true" />分享款式
+          </button>
+          {share && !share.copied && <label className="detail-share-link">复制款式链接
+            <input type="url" readOnly value={share.url} onFocus={event => event.currentTarget.select()} />
+          </label>}
         </div>
       </div>
       <footer className="detail-footer">
         <h2>{nail.title}</h2>
-        {onPlay && <button type="button" className="button primary" onClick={() => onPlay(image)}><Play size={16} />从这张开始随心选</button>}
-        {tags.length > 0 && <ul className="detail-tags" aria-label="款式标签">{tags.map(tag => <li key={tag}>{tag}</li>)}</ul>}
-        {nail.palette.length > 0 && <div className="detail-palette"><Palette colors={nail.palette} interactive /></div>}
+        <div className="detail-follow-ups">
+          {onPlay && <button type="button" className="button" onClick={() => onPlay(image)}><Play size={16} />找相似风格继续刷</button>}
+          <SourceLink href={nail.sourceUrl} />
+        </div>
+        {tags.size > 0 && <ul className="detail-tags" aria-label="款式标签">{Array.from(tags.values(), tag => <li key={tag.label}>
+          {onTag ? <button type="button" className="pill" onClick={() => { flushImageChange(); onTag(tag); }}>{tag.label}</button> : tag.label}
+        </li>)}</ul>}
+        {(colorDescription || palette.length > 0) && <div className="detail-palette">
+          {colorDescription && <p className="detail-color-description">{colorDescription}</p>}
+          {palette.length > 0 && <Palette colors={palette} interactive />}
+        </div>}
+        {onRetryNote ? <div className="detail-note detail-album-status" role="status">正文加载失败
+          <button type="button" className="text-button" onClick={onRetryNote}>重试</button>
+        </div> : loadingNote && <p className="detail-note detail-album-status" role="status">正在加载正文…</p>}
         {note && <NotePreview text={note} />}
       </footer>
     </article>

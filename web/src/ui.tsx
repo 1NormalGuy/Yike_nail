@@ -1,21 +1,26 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { Check, ChevronLeft, ChevronRight, ExternalLink, Heart, ImageOff, LayoutGrid, PanelsTopLeft, RotateCw, Sparkles, X } from 'lucide-react';
+import { ArrowUp, Check, ChevronLeft, ChevronRight, ExternalLink, Heart, ImageOff, LayoutGrid, PanelsTopLeft, RotateCw, Sparkles, X } from 'lucide-react';
 import { asset, dimensions, photoAsset, toggleValue, type Catalog, type Dimension, type NailImage, type Taxonomy } from './data';
 
-export function Brand({ studio = false, href = './' }: { studio?: boolean; href?: string }) {
-  return <a className="brand" href={href}>
+export function Brand({ studio = false, href = './', onHome }: { studio?: boolean; href?: string; onHome?: () => void }) {
+  return <a className="brand" href={href} onClick={onHome && (event => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    onHome();
+  })}>
     <img className="brand-avatar" src={asset('icons/brand-avatar.webp?v=portrait-a76b5094')} alt="" width={32} height={32} decoding="async" />
     <span>Yike {studio ? 'Studio' : 'Nail'}</span>
   </a>;
 }
 
-export function BrowseHeader({ children, below, wishCount, wishActive, wishPulse = 0, onWish, scrolled }: {
+export function BrowseHeader({ children, below, wishCount, wishActive, wishPulse = 0, onWish, onHome, scrolled }: {
   children: ReactNode; below?: ReactNode; wishCount: number; wishActive?: boolean; wishPulse?: number; onWish: () => void; scrolled?: boolean;
+  onHome?: () => void;
 }) {
   const [press, setPress] = useState(0);
   return <header className="site-header" data-scrolled={scrolled || undefined}>
     <div className="header-inner">
-      <Brand />
+      <Brand onHome={onHome} />
       <div className="header-tool">{children}</div>
       <button type="button" className="icon-button header-wish" aria-label="想做" aria-pressed={wishActive}
         aria-description={wishCount ? `已收藏 ${wishCount} 张` : undefined} title="想做"
@@ -32,23 +37,42 @@ export function BrowseHeader({ children, below, wishCount, wishActive, wishPulse
   </header>;
 }
 
-export function ModeDock({ playing, onChange, onShuffle }: {
-  playing: boolean; onChange: (playing: boolean) => void; onShuffle: () => boolean;
+export function ModeDock({ playing, wishActive, onChange, onShuffle }: {
+  playing: boolean; wishActive: boolean; onChange: (playing: boolean) => void; onShuffle: () => boolean;
 }) {
   const [spin, setSpin] = useState(0);
+  const [scrolled, setScrolled] = useState(false);
+  useEffect(() => {
+    if (playing) return;
+    const measure = () => setScrolled(scrollY > 1.5 * innerHeight);
+    measure();
+    window.addEventListener('scroll', measure, { passive: true });
+    window.addEventListener('resize', measure);
+    return () => {
+      window.removeEventListener('scroll', measure);
+      window.removeEventListener('resize', measure);
+    };
+  }, [playing]);
+  const toTop = !playing && scrolled;
+  const actionLabel = toTop ? '回到顶部' : '刷新显示顺序';
   return <div className={`browse-dock${playing ? ' is-feed' : ''}`}>
-    <nav className="mode-dock" style={{ '--dock-index': playing ? 0 : 1 } as CSSProperties} aria-label="浏览方式">
+    <nav className="mode-dock" style={{ '--dock-index': playing ? 0 : 1 } as CSSProperties}
+      aria-label="浏览方式" data-wish-active={wishActive || undefined}>
       <span className="mode-dock-thumb" aria-hidden="true" />
       <button type="button" aria-pressed={playing} onClick={() => { if (!playing) onChange(true); }}>
         <Sparkles size={17} /> <span>随心选</span>
       </button>
-      <button type="button" aria-pressed={!playing} onClick={() => { if (playing) onChange(false); }}>
+      <button type="button" aria-pressed={!playing && !wishActive} onClick={() => { if (playing || wishActive) onChange(false); }}>
         <LayoutGrid size={17} /> <span>细心挑</span>
       </button>
     </nav>
-    <button type="button" className="icon-button dock-shuffle" aria-label="刷新显示顺序" title="刷新显示顺序"
-      onClick={() => { if (onShuffle()) setSpin(value => value + 1); }}>
-      <RotateCw key={spin} className={spin ? 'dock-shuffle-spin' : undefined} size={20} aria-hidden="true" />
+    <button type="button" className="icon-button dock-shuffle" aria-label={actionLabel} title={actionLabel}
+      onClick={() => {
+        if (toTop) window.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+        else if (onShuffle()) setSpin(value => value + 1);
+      }}>
+      {toTop ? <ArrowUp size={20} aria-hidden="true" />
+        : <RotateCw key={spin} className={spin ? 'dock-shuffle-spin' : undefined} size={20} aria-hidden="true" />}
     </button>
   </div>;
 }

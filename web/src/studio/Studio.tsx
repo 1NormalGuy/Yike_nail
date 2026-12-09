@@ -4,6 +4,7 @@ import {
   LockKeyhole, QrCode, RotateCw,
 } from 'lucide-react';
 import { updateUrl, type Nail } from '../data';
+import type { VisionIndex } from '../recommend';
 import { Brand, CloseButton, Dialog } from '../ui';
 import { ApiError, api, message, waitForJob, type AuthStatus, type Job, type LoginStatus, type StudioData } from './api';
 import { Editor } from './Editor';
@@ -43,6 +44,7 @@ function sourceName(url: string) {
 export default function Studio() {
   const [page, setPage] = useState(currentPage);
   const [data, setData] = useState<StudioData>();
+  const [vision, setVision] = useState<VisionIndex>();
   const [auth, setAuth] = useState<AuthStatus>();
   const [problem, setProblem] = useState('');
   const [inputError, setInputError] = useState('');
@@ -59,21 +61,31 @@ export default function Studio() {
   const pending = useRef(new Set<string>());
   const queue = useRef(Promise.resolve());
   const queueBlock = useRef('');
+  const libraryRevision = useRef<string>(undefined);
+  const visionRevision = useRef<string>(undefined);
+  const refreshSequence = useRef(0);
+  const refreshing = useRef(false);
   const searchPage = searchPageUrl(raw);
 
   async function refresh(authOnly = false) {
+    const sequence = authOnly ? undefined : ++refreshSequence.current;
+    if (!authOnly) refreshing.current = true;
     try {
       if (authOnly) setAuth(await api<AuthStatus>('xhs/auth-status'));
       else {
         const [result, status] = await Promise.all([
           api<StudioData>('nails'), api<AuthStatus>('xhs/auth-status'),
         ]);
+        if (sequence !== refreshSequence.current) return;
+        libraryRevision.current = result.revision;
         setData(result);
         setAuth(status);
         setProblem('');
       }
     } catch (error) {
-      setProblem(message(error));
+      if (authOnly || sequence === refreshSequence.current) setProblem(message(error));
+    } finally {
+      if (sequence === refreshSequence.current) refreshing.current = false;
     }
   }
 
@@ -86,11 +98,28 @@ export default function Studio() {
 
   useEffect(() => {
     if (page !== 'library') return;
-    void refresh();
-    const timer = window.setInterval(() => {
-      if (!document.hidden) void refresh();
-    }, 5000);
-    return () => window.clearInterval(timer);
+    let active = true;
+    let timer: number;
+    async function poll() {
+      try {
+        if (document.hidden) return;
+        const next = await api<{ revision: string; visionRevision: string }>('nails/revision');
+        if (!active) return;
+        if (!refreshing.current && libraryRevision.current !== next.revision) void refresh();
+        if (visionRevision.current !== next.visionRevision) {
+          const updated = next.visionRevision ? await api<VisionIndex | null>('nails/vision') : null;
+          if (!active) return;
+          visionRevision.current = next.visionRevision;
+          setVision(updated?.version === 1 && updated.vocab && updated.items ? updated : undefined);
+        }
+      } catch {
+        // Retain the last successful data and try again at the next interval.
+      } finally {
+        if (active) timer = window.setTimeout(poll, 5000);
+      }
+    }
+    void poll();
+    return () => { active = false; window.clearTimeout(timer); };
   }, [page]);
 
   useEffect(() => {
@@ -294,10 +323,10 @@ export default function Studio() {
         </div>
       </>}
 
-      {page === 'library' && data && <LibraryPanel nails={data.library.items} catalog={data.catalog} syncStates={data.syncStates}
+      {page === 'library' && data && <LibraryPanel nails={data.library.items} catalog={data.catalog} syncStates={data.syncStates} vision={vision}
         onEdit={setEdit} onChange={() => void refresh()} />}
       {page === 'publish' && <PublishPanel />}
-      {edit && data && <Editor key={edit.id} nail={edit} catalog={data.catalog}
+      {edit && data && <Editor key={edit.id} nail={edit} catalog={data.catalog} vision={vision}
         onClose={() => setEdit(undefined)}
         onSave={() => {
           setEdit(undefined);

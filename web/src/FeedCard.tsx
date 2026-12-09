@@ -1,14 +1,15 @@
 import type { CSSProperties } from 'react';
 import { Heart, Images, X } from 'lucide-react';
-import { imageId } from './data';
+import { imageId, wishedByStudio } from './data';
 import { VISION_VOCAB, type ClusterCard, type RatedAction, type VisionVocab } from './recommend';
 import type { CardRating } from './swipe';
-import { Photo, SourceLink } from './ui';
+import { Photo } from './ui';
 
-export function FeedCard({ card, position, rating, vocab = VISION_VOCAB, style, dragging, stamp, onOpen,
+export function FeedCard({ card, position, rating, vocab = VISION_VOCAB, style, dragging, stamp, onOpen, onRate,
   catalogReady, loadPhoto, onPhotoSettled }: {
   card: ClusterCard; position: -1 | 0 | 1; rating: CardRating; vocab?: VisionVocab; style?: CSSProperties; dragging?: boolean;
   stamp?: { action: RatedAction; cancel: boolean; opacity: number }; onOpen?: () => void;
+  onRate: (action: RatedAction) => void;
   catalogReady: boolean; loadPhoto: boolean; onPhotoSettled?: () => void;
 }) {
   const { nail, vision } = card;
@@ -20,7 +21,7 @@ export function FeedCard({ card, position, rating, vocab = VISION_VOCAB, style, 
   return <article className="swipe-card" data-position={position} data-cluster={card.clusterKey}
     data-photo={imageId(card.image)} data-rating={rating} data-dragging={dragging || undefined}
     style={style} aria-hidden={!active || undefined}>
-    <div className="swipe-media">
+    <div className="swipe-media" style={{ '--frame-ratio': card.image.width / card.image.height } as CSSProperties}>
       <button type="button" className="swipe-picture" aria-label={`查看原帖，${nail.title}`}
         disabled={!active} tabIndex={active ? undefined : -1} onClick={onOpen}>
         {(active || loadPhoto) && <Photo key={card.image.src} image={card.image} alt={active ? nail.title : ''}
@@ -37,13 +38,21 @@ export function FeedCard({ card, position, rating, vocab = VISION_VOCAB, style, 
         <button type="button" className="button" onClick={onOpen}>
           <Images size={15} /> {catalogReady ? `原帖 ${nail.images.length} 图` : '原帖'}
         </button>
-        <SourceLink href={nail.sourceUrl} iconOnly />
+        <div className="swipe-opinions">
+          <button type="button" className="button swipe-dislike" aria-pressed={rating === 'dislike'}
+            onClick={() => onRate('dislike')}><X size={16} /> 不喜欢</button>
+          <button type="button" className="button swipe-like" aria-pressed={rating === 'like'}
+            onClick={() => onRate('like')}><Heart size={16} fill={rating === 'like' ? 'currentColor' : 'none'} /> 喜欢</button>
+        </div>
       </div>}
     </div>
     <div className="swipe-caption">
       {active ? <h2><button type="button" onClick={onOpen}>{nail.title}</button></h2> : <h2>{nail.title}</h2>}
       {vision?.cap && <p>{vision.cap}</p>}
-      {tags.some(Boolean) && <div className="swipe-tags">{[...new Set(tags.filter(Boolean))].map(tag => <span key={tag}>{tag}</span>)}</div>}
+      {(tags.some(Boolean) || wishedByStudio(nail, card.image)) && <div className="swipe-tags">
+        {wishedByStudio(nail, card.image) && <span className="studio-pick">馆主推荐</span>}
+        {[...new Set(tags.filter(Boolean))].map(tag => <span key={tag}>{tag}</span>)}
+      </div>}
     </div>
   </article>;
 }

@@ -1,10 +1,11 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import { browseData } from './build/browse-data';
 import { swipeEntry } from './build/swipe-entry';
 
 export default defineConfig(({ mode }) => ({
   base: './',
-  plugins: [react(), swipeEntry()],
+  plugins: [react(), swipeEntry(), ...(mode === 'studio' ? [] : [browseData()])],
   define: {
     __STUDIO__: JSON.stringify(mode === 'studio'),
   },

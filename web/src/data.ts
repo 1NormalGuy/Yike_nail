@@ -38,28 +38,54 @@ export interface Library {
 
 export interface Filters {
   taxonomy: Taxonomy;
+  colors: string[];
   q: string;
   wish: boolean;
 }
 
 export const emptyTaxonomy = (): Taxonomy => ({ styles: [], shapes: [], moods: [] });
-export const emptyFilters = (): Filters => ({ taxonomy: emptyTaxonomy(), q: '', wish: false });
+export const emptyFilters = (): Filters => ({ taxonomy: emptyTaxonomy(), colors: [], q: '', wish: false });
 
 export function asset(path: string) {
   return `${import.meta.env.BASE_URL}${path}`;
 }
 
-export async function readData<T>(name: string, signal?: AbortSignal, priority?: RequestPriority): Promise<T> {
-  const response = await fetch(asset(`data/${name}.json`), { signal, cache: 'no-cache', priority });
+export function dataAsset(name: string, revision?: string) {
+  return asset(`data/${name}.json${revision ? `?v=${encodeURIComponent(revision)}` : ''}`);
+}
+
+export interface DataMeta { revision: string; updatedAt: string | null }
+export type NoteDetails = Pick<Nail, 'noteText' | 'authorName' | 'sourceUrl' | 'createdAt' | 'updatedAt' | 'xhsNoteId'>;
+
+function readResponse<T>(response: Response, url: string): Promise<T> {
   if (!response.ok) throw new Error('加载失败');
+  if (import.meta.env.PROD && !__STUDIO__ && 'caches' in window && !navigator.serviceWorker?.controller) {
+    const copy = response.clone();
+    void caches.open('yike-browse-data').then(cache => cache.put(url, copy)).catch(() => {});
+  }
   return response.json() as Promise<T>;
 }
 
-export async function readOptionalData<T>(name: string, signal?: AbortSignal, priority?: RequestPriority): Promise<T | undefined> {
-  const response = await fetch(asset(`data/${name}.json`), { signal, cache: 'no-cache', priority });
+export async function readData<T>(name: string, signal?: AbortSignal, priority?: RequestPriority, revision?: string): Promise<T> {
+  const url = dataAsset(name, revision);
+  return readResponse<T>(await fetch(url, { signal, cache: revision ? 'force-cache' : 'no-cache', priority }), url);
+}
+
+export async function readOptionalData<T>(name: string, signal?: AbortSignal, priority?: RequestPriority, revision?: string): Promise<T | undefined> {
+  const url = dataAsset(name, revision);
+  const response = await fetch(url, { signal, cache: revision ? 'force-cache' : 'no-cache', priority });
   if (response.status === 404) return undefined;
-  if (!response.ok) throw new Error('加载失败');
-  return response.json() as Promise<T>;
+  return readResponse<T>(response, url);
+}
+
+export function noteDetailsShard(nailId: string) {
+  let hash = 0;
+  for (const char of nailId) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+  return hash % 256;
+}
+
+export function noteDetailsData(nailId: string, revision: string) {
+  return `notes-detail/${revision}/${noteDetailsShard(nailId)}`;
 }
 
 export function getStored<T>(key: string, fallback: T): T {
@@ -83,7 +109,7 @@ export function setStored(key: string, value: unknown) {
 export function filtersFromUrl(params: URLSearchParams): Filters {
   const taxonomy = emptyTaxonomy();
   for (const key of dimensions) taxonomy[key] = [...new Set(params.getAll(key).filter(Boolean))];
-  return { taxonomy, q: params.get('q') ?? '', wish: params.get('wish') === '1' };
+  return { taxonomy, colors: [...new Set(params.getAll('colors').filter(Boolean))], q: params.get('q') ?? '', wish: params.get('wish') === '1' };
 }
 
 export function writeFilters(params: URLSearchParams, filters: Filters) {
@@ -91,6 +117,8 @@ export function writeFilters(params: URLSearchParams, filters: Filters) {
     params.delete(key);
     for (const value of filters.taxonomy[key]) params.append(key, value);
   }
+  params.delete('colors');
+  for (const color of filters.colors) params.append('colors', color);
   if (filters.q) params.set('q', filters.q);
   else params.delete('q');
   if (filters.wish) params.set('wish', '1');

@@ -61,6 +61,7 @@ export interface StudioData {
   library: Library;
   catalog: Catalog;
   syncStates: Record<string, NoteSyncState>;
+  revision: string;
 }
 
 export class ApiError extends Error {

@@ -83,17 +83,23 @@
 .editor-image-tools { margin-top: 8px; }
 .editor-images { margin-top: 8px; }
 .editor-images li { display: flex; align-items: center; min-height: 58px; gap: 4px; border-bottom: 1px solid var(--line); }
+.editor-images li[data-vision-warning] { background: var(--state-danger-bg); border-radius: var(--radius-xs); }
 .editor-images .removed .photo, .editor-images .removed .choose-preview { opacity: .6; }
 .drag-handle { cursor: grab; color: var(--ink-muted); display: flex; }
 .choose-preview { display: flex; align-items: center; gap: 8px; justify-content: start; min-height: 50px; padding: 0 4px; flex: 1; min-width: 0; text-align: left; }
-.choose-preview > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
+.image-row-label { display: grid; min-width: 0; gap: 2px; font-size: 12px; }
+.image-row-label > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .choose-preview[aria-pressed="true"] { font-weight: 700; color: var(--accent-rose-ink); }
 .choose-preview .photo { aspect-ratio: 1; flex: 0 0 38px; border-radius: var(--radius-xs); }
 .choose-preview[aria-pressed="true"] .photo { outline: 2px solid var(--accent-rose); outline-offset: 2px; }
 .image-actions { display: flex; }
+.image-actions .icon-button { flex: 0 0 44px; }
+.image-actions .set-cover { min-width: 44px; min-height: 44px; padding-inline: 4px; font-size: 12px; white-space: nowrap; }
+.studio-vision-warning { color: var(--state-danger); font-size: 12px; font-weight: 600; }
 .editor-palette { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .editor-palette .text-button { font-size: 12px; margin-left: auto; }
 .editor-form { display: grid; gap: 16px; }
+.editor-ai { display: grid; justify-items: start; gap: 6px; }
 .editor-form .pill { min-height: 34px; }
 .tag-input { display: flex; gap: 8px; align-items: center; margin-block: 8px; }
 .editor-footer { padding: 12px 24px; border-top: 1px solid var(--line); }
@@ -118,11 +124,13 @@
 .library-items.grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 .library-card { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--line); border-radius: var(--radius-md); overflow: hidden; }
 .library-image { position: relative; }
-.library-image .photo { aspect-ratio: 1.52; }
+.library-image .photo { aspect-ratio: 4 / 5; }
+.library-image .photo img { object-fit: contain; }
 .item-check { display: grid; place-items: center; position: absolute; top: 6px; left: 6px; width: 44px; height: 44px; background: var(--bg-surface); border-radius: var(--radius-sm); }
 .library-meta { flex: 1; display: grid; gap: 4px; padding: 12px 12px 6px; min-width: 0; overflow-wrap: anywhere; }
 .library-meta p { color: var(--ink-muted); font-size: 12px; }
 .library-details { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.library-details .studio-vision-warning { padding: 2px 7px; background: var(--state-danger-bg); border-radius: var(--radius-full); }
 .sync-status {
   display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; white-space: nowrap;
   border-radius: var(--radius-full); font-size: 12px; font-weight: 600;
@@ -140,6 +148,7 @@
 .library-items.list .library-meta { padding: 6px 8px; }
 .library-items.list .library-meta .palette-mini { display: none; }
 .library-items.list .library-actions { padding: 0; }
+.library-more { display: flex; margin: 16px auto 0; }
 .empty.compact { min-height: 230px; }
 
 .publish-grid { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(245px, 1fr); align-items: start; gap: 20px; }
@@ -187,6 +196,10 @@
   .editor-header, .editor-scroll, .editor-footer { padding-inline: 16px; }
   .editor-grid { grid-template-columns: minmax(0, 1fr); }
   .editor-grid button.pill { min-height: 44px; }
+  .editor-images .drag-handle { display: none; }
+  .editor-images li { flex-wrap: wrap; }
+  .editor-images .image-actions { margin-inline-start: auto; }
+  .editor-images .choose-preview { flex-basis: 100px; }
   .editor-actions { flex-wrap: wrap; }
   .library-items.grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .library-items.list .library-card { grid-template-columns: 84px minmax(0, 1fr); }

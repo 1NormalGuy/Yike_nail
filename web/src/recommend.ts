@@ -103,7 +103,7 @@ export const VISION_VOCAB: VisionVocab = {
   vibe: ['温柔通勤', '清透纯欲', '复古港风', '韩系奶油', '富家千金', '暗黑酷飒', '甜酷千禧', '日系森女', '新娘轻奢', '节日氛围'],
 };
 
-const ORDINAL = {
+export const ORDINAL = {
   cd: ['极浅清透', '偏浅柔亮', '中等明度', '偏深浓郁', '极深暗调'],
   tr: ['冰透果冻', '奶透玉脂', '实色柔和', '浓郁高饱和'],
   ct: ['偏冷清冷', '中性百搭', '偏暖显白'],
@@ -284,6 +284,21 @@ function dot(a: Float32Array, b: Float32Array) {
   let result = 0;
   for (let i = 0; i < a.length; i++) result += a[i] * b[i];
   return result;
+}
+
+export function similarClusters(anchor: ClusterCard, candidates: ClusterCard[], limit = 5) {
+  const seen = new Set([anchor.nail.id]);
+  const selected: ClusterCard[] = [];
+  const ranked = candidates.filter(card => card.nail.id !== anchor.nail.id)
+    .map(card => ({ card, similarity: dot(card.rawUnitVec, anchor.rawUnitVec) }))
+    .sort((a, b) => b.similarity - a.similarity);
+  for (const { card } of ranked) {
+    if (seen.has(card.nail.id)) continue;
+    selected.push(card);
+    seen.add(card.nail.id);
+    if (selected.length === limit) break;
+  }
+  return selected;
 }
 
 const vectorsByCatalog = new WeakMap<ClusterCard[], Map<string, Float32Array>>();

@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, GripVertical, Plus, RotateCcw, Sparkles, X } from 'lucide-react';
-import { getStored, setStored, toggleValue, wishedByStudio, type Catalog, type Nail } from '../data';
+import { dimensions, getStored, setStored, toggleValue, wishedByStudio, type Catalog, type Nail } from '../data';
+import { photoPalette, readPhotoVision } from '../photoVision';
+import type { VisionIndex } from '../recommend';
 import { CloseButton, Dialog, Palette, Photo, SourceLink, TagOptions, WishButton } from '../ui';
 import { api, message } from './api';
 
@@ -18,8 +20,8 @@ interface Form {
 
 interface Saved { revision: string; form: Form & { wishlisted?: boolean } }
 
-export function Editor({ nail, catalog, onClose, onSave }: {
-  nail: Nail; catalog: Catalog; onClose: () => void; onSave: (saved: Nail) => void;
+export function Editor({ nail, catalog, vision, onClose, onSave }: {
+  nail: Nail; catalog: Catalog; vision?: VisionIndex; onClose: () => void; onSave: (saved: Nail) => void;
 }) {
   const key = `yike-editor:${nail.id}`;
   const [saved] = useState(() => getStored<Saved | null>(key, null));
@@ -41,13 +43,19 @@ export function Editor({ nail, catalog, onClose, onSave }: {
   const [tag, setTag] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
+  const [aiNotice, setAiNotice] = useState('');
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const drag = useRef('');
   const changed = useRef(restored);
   const media = new Map(nail.images.map(image => [image.src, image]));
+  const annotations = new Map(nail.images.map(image => [image.src, readPhotoVision(image, vision)]));
   const order = form.order;
   const images = order.filter(src => !form.removed.includes(src));
   const selected = images.includes(form.selected) ? form.selected : (images[0] ?? '');
+  const suggestions = images.flatMap(src => {
+    const visual = annotations.get(src);
+    return visual?.usable ? [{ image: media.get(src)!, visual }] : [];
+  });
 
   useEffect(() => {
     if (changed.current) setStored(key, { revision: nail.updatedAt, form });
@@ -64,6 +72,21 @@ export function Editor({ nail, catalog, onClose, onSave }: {
     const next = order.filter(item => item !== src);
     next.splice(target, 0, src);
     edit({ order: next });
+  }
+
+  function adoptVision() {
+    const taxonomy = { ...form.taxonomy };
+    for (const dimension of dimensions) {
+      const allowed = new Set(catalog[dimension].options.map(option => option.label));
+      const proposed = suggestions.flatMap(({ visual }) => visual.taxonomy[dimension]).filter(tag => allowed.has(tag));
+      taxonomy[dimension] = [...new Set([...form.taxonomy[dimension], ...proposed])];
+    }
+    const colorSource = suggestions.find(({ image, visual }) => image.src === selected && visual.colors.length)
+      ?? suggestions.find(({ visual }) => visual.colors.length);
+    const colors = colorSource ? photoPalette(nail, colorSource.image, colorSource.visual) : [];
+    const palette = colors.length ? Array.from({ length: 3 }, (_, index) => colors[index] ?? colors[0]) : form.palette;
+    edit({ taxonomy, palette });
+    setAiNotice('已填入 AI 建议，可继续调整后保存。');
   }
 
   function addTag() {
@@ -146,18 +169,27 @@ export function Editor({ nail, catalog, onClose, onSave }: {
               const removed = form.removed.includes(src);
               const activeIndex = images.indexOf(src);
               const label = activeIndex === 0 ? '封面' : `图 ${index + 1}`;
-              return <li key={src} className={removed ? 'removed' : ''} draggable={!removed && !busy}
+              const flagged = !removed && annotations.get(src)?.shotType === 'non_nail';
+              return <li key={src} className={removed ? 'removed' : ''} data-vision-warning={flagged || undefined} draggable={!removed && !busy}
                 onDragStart={event => { drag.current = src; event.dataTransfer.setData('text/plain', src); event.dataTransfer.effectAllowed = 'move'; }}
                 onDragOver={event => { if (!removed) event.preventDefault(); }}
                 onDragEnd={() => { drag.current = ''; }}
                 onDrop={event => { event.preventDefault(); move(drag.current, src); drag.current = ''; }}>
                 <span className="drag-handle" aria-hidden="true"><GripVertical size={15} /></span>
-                <button type="button" className="choose-preview" aria-label={`预览${label}`} aria-pressed={selected === src}
+                <button type="button" className="choose-preview" aria-label={`预览${label}${flagged ? '，AI 建议移除' : ''}`} aria-pressed={selected === src}
                   disabled={removed || Boolean(busy)} onClick={() => edit({ selected: src })}>
-                  <Photo key={src} image={media.get(src)!} alt="" eager /><span>{removed ? `图 ${index + 1} 已移除` : label}</span>
+                  <Photo key={src} image={media.get(src)!} alt="" eager />
+                  <span className="image-row-label">
+                    <span>{removed ? `图 ${index + 1} 已移除` : label}</span>
+                    {flagged && <span className="studio-vision-warning">AI 建议移除</span>}
+                  </span>
                 </button>
                 <div className="image-actions">
                   {!removed && <>
+                    {activeIndex > 0 && <button className="text-button set-cover" type="button" aria-label={`将${label}设为封面`}
+                      disabled={Boolean(busy)} onClick={() => edit({ order: [src, ...order.filter(item => item !== src)], selected: src })}>
+                      设为封面
+                    </button>}
                     <button className="icon-button" type="button" aria-label={`上移${label}`} title="上移"
                       disabled={activeIndex < 1 || Boolean(busy)} onClick={() => move(src, images[activeIndex - 1])}><ArrowUp size={16} /></button>
                     <button className="icon-button" type="button" aria-label={`下移${label}`} title="下移"
@@ -181,6 +213,12 @@ export function Editor({ nail, catalog, onClose, onSave }: {
         <div className="editor-form">
           <label className="field">标题<input value={form.title} onChange={event => edit({ title: event.target.value })} /></label>
           <label className="field">正文<textarea rows={5} value={form.noteText} onChange={event => edit({ noteText: event.target.value })} /></label>
+          {suggestions.length > 0 && <div className="editor-ai">
+            <button type="button" className="button" disabled={Boolean(busy)} onClick={adoptVision}>
+              <Sparkles size={16} />一键采纳 AI 识别标签与校色
+            </button>
+            {aiNotice && <p className="muted" role="status">{aiNotice}</p>}
+          </div>}
           <TagOptions catalog={catalog} values={form.taxonomy} onChange={taxonomy => edit({ taxonomy })} />
           <div>
             <h3>自定义标签</h3>

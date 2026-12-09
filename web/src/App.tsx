@@ -1,11 +1,11 @@
 import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import {
-  emptyFilters, filtersFromUrl, getStored, imageId, readData, readOptionalData, setStored,
+  emptyFilters, filtersFromUrl, getStored, imageId, noteDetailsData, readData, readOptionalData, setStored,
   toggleValue, updateUrl, wishedByStudio, wishKey, writeFilters,
-  type Catalog, type Filters, type Library, type Nail, type NailImage,
+  type Catalog, type DataMeta, type Filters, type Library, type Nail, type NailImage, type NoteDetails,
 } from './data';
-import { Detail } from './Detail';
+import { Detail, type DetailTag } from './Detail';
 import { Feed, type FeedSession, type FeedStart } from './Feed';
 import { Gallery, newGalleryOrder, type GalleryHandle, type GalleryListState } from './Gallery';
 import type { RatedAction, VisionIndex } from './recommend';
@@ -13,15 +13,19 @@ import {
   readSwipeFeedback, releaseSwipeWish, SWIPE_FEEDBACK_KEY, toggleSwipeRating, type SwipeFeedback,
 } from './swipe';
 import { ModeDock } from './ui';
+import { syncOfflineWishes } from './offline';
 
 const WISH_KEY = 'yike-photo-wishes-v2';
 const LEGACY_WISH_KEY = 'yike-wishes-v1';
 const MOBILE_LAYOUT = '(max-width: 767px)';
 
+interface Notice { message: string; undo?: () => void; duration?: number }
+
 interface BrowseEntry {
   list?: GalleryListState;
   detailParent?: boolean;
   feedStart?: FeedStart;
+  galleryVisit?: number;
 }
 
 function entry(): BrowseEntry {
@@ -72,11 +76,15 @@ export function App({ loadHeadingFont }: { loadHeadingFont: () => void }) {
   const [route, setRoute] = useState(readLocation);
   const [swipeEntry] = useState(() => window.__yikeSwipeEntry);
   const [entryBatch, setEntryBatch] = useState(swipeEntry?.batch);
-  const [data, setData] = useState<{ library: Library; catalog: Catalog }>();
+  const [data, setData] = useState<{ library: Library; catalog: Catalog; revision?: string }>();
   const [vision, setVision] = useState<VisionIndex>();
   const [wishes, setWishes] = useState(() => storedWishes(WISH_KEY));
   const [feedback, setFeedback] = useState(readSwipeFeedback);
-  const [notice, setNotice] = useState('');
+  const [notice, setNotice] = useState<Notice>();
+  const [notes, setNotes] = useState<Record<string, Record<string, NoteDetails>>>({});
+  const [noteError, setNoteError] = useState('');
+  const [noteAttempt, setNoteAttempt] = useState(0);
+  const [search, setSearch] = useState<{ revision: string; items: Record<string, string> }>();
   const [error, setError] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [galleryOrders, setGalleryOrders] = useState(() => ({ library: newGalleryOrder(), wishes: newGalleryOrder() }));
@@ -84,22 +92,61 @@ export function App({ loadHeadingFont }: { loadHeadingFont: () => void }) {
   const feed = useRef<FeedSession>({});
   const gallery = useRef<GalleryHandle | null>(null);
   const feedShuffle = useRef<(() => boolean) | null>(null);
-  const rememberedGalleries = useRef<Partial<Record<'library' | 'wishes', { filters: Filters; list?: GalleryListState }>>>({});
-  const lastGalleryWish = useRef(false);
+  const rememberedGalleries = useRef<Partial<Record<'library' | 'wishes', { filters: Filters; list?: GalleryListState; visit?: number }>>>({});
   const pendingSwitch = useRef<ViewTransition | undefined>(undefined);
   const returning = useRef(false);
   const feedbackPersisted = useRef(true);
   const loadCatalog = useRef<(() => void) | undefined>(undefined);
   const firstPhotoSettled = useRef(false);
+  const wishState = useRef(wishes);
+  const feedbackState = useRef(feedback);
+  const announce = useCallback((message: string, undo?: () => void, duration?: number) => {
+    setNotice({ message, undo, duration });
+  }, []);
 
-  const detailNail = useMemo(() => {
+  const detailBase = useMemo(() => {
     if (!route.nailId) return;
     if (data) return data.library.items.find(nail => nail.id === route.nailId);
     const nail = entryBatch?.items.find(item => item.id === route.nailId);
     const image = nail?.images.find(photo => imageId(photo) === route.photoId);
     if (nail && image) return { ...nail, images: [image], wishlisted: wishedByStudio(nail, image) };
   }, [data, entryBatch, route.nailId, route.photoId]);
+  const revision = data?.revision;
+  const detailPath = detailBase && revision ? noteDetailsData(detailBase.id, revision) : '';
+  const detailNotes = notes[detailPath];
+  const note = detailBase && detailNotes?.[detailBase.id];
+  const detailNail = useMemo(() => detailBase && note ? { ...detailBase, ...note } : detailBase, [detailBase, note]);
   const detailImage = detailNail?.images.find(image => imageId(image) === route.photoId) ?? detailNail?.images[0];
+
+  useEffect(() => {
+    if (!detailPath || !revision || detailNotes) return;
+    const request = new AbortController();
+    void readData<Record<string, NoteDetails>>(detailPath, request.signal, undefined, revision).then(items => {
+      setNotes(current => ({ ...current, [detailPath]: items }));
+    }).catch(() => { if (!request.signal.aborted) setNoteError(detailPath); });
+    return () => request.abort();
+  }, [detailPath, revision, detailNotes, noteAttempt]);
+
+  const searching = route.baseView === 'gallery' && Boolean(route.filters.q.trim());
+  const noteSearch = search?.revision === revision ? search?.items : undefined;
+  useEffect(() => {
+    if (!searching || !revision || noteSearch) return;
+    const request = new AbortController();
+    void readData<Record<string, string>>('nails-search', request.signal, 'low', revision)
+      .then(items => setSearch({ revision, items })).catch(() => {});
+    return () => request.abort();
+  }, [noteSearch, revision, searching]);
+
+  useEffect(() => {
+    if (!data || !route.nailId || detailBase) return;
+    updateUrl(params => {
+      if (params.get('mode') === 'detail') params.set('mode', 'gallery');
+      params.delete('nail');
+      params.delete('photo');
+    }, true, browseState({ ...entry(), detailParent: false }));
+    setRoute(readLocation());
+    announce('该款式可能已下架或被移除');
+  }, [announce, data, detailBase, route.nailId]);
 
   const onFirstPhoto = useCallback(() => {
     firstPhotoSettled.current = true;
@@ -126,9 +173,9 @@ export function App({ loadHeadingFont }: { loadHeadingFont: () => void }) {
       setRoute(readLocation());
     };
     const syncStorage = (event: StorageEvent) => {
-      if (event.key === WISH_KEY || event.key === null) setWishes(storedWishes(WISH_KEY));
+      if (event.key === WISH_KEY || event.key === null) setWishes(wishState.current = storedWishes(WISH_KEY));
       if (event.key === SWIPE_FEEDBACK_KEY || event.key === null) {
-        setFeedback(readSwipeFeedback());
+        setFeedback(feedbackState.current = readSwipeFeedback());
         feedbackPersisted.current = true;
       }
     };
@@ -158,20 +205,24 @@ export function App({ loadHeadingFont }: { loadHeadingFont: () => void }) {
       if (loading || signal.aborted) return;
       loading = true;
       try {
+        const meta = import.meta.env.PROD && !__STUDIO__ ? await readOptionalData<DataMeta>('meta', signal, priority) : undefined;
+        const revision = meta?.revision;
         const [library, nextCatalog, index] = await Promise.all([
-          readData<Library>('nails', signal, priority),
-          catalog ?? readData<Catalog>('taxonomy', signal, priority),
-          catalog ? undefined : readOptionalData<VisionIndex>('vision', signal, priority).catch(() => undefined),
+          revision ? readData<Library>('nails-index', signal, priority, revision)
+            : readData<Library>('nails', signal, priority),
+          catalog ?? readData<Catalog>('taxonomy', signal, priority, revision),
+          !catalog || __STUDIO__ ? readOptionalData<VisionIndex>('vision', signal, priority, revision).catch(() => undefined) : undefined,
         ]);
         if (signal.aborted) return;
         const firstLoad = !catalog;
         catalog = nextCatalog;
         startTransition(() => {
           if (firstLoad) {
-            setWishes(migrateWishes(library.items));
-            setVision(index);
+            setWishes(wishState.current = migrateWishes(library.items));
           }
-          setData(current => current?.library.updatedAt === library.updatedAt ? current : { library, catalog: nextCatalog });
+          if (firstLoad || index) setVision(index);
+          setData(current => current && current.library.updatedAt === library.updatedAt && current.revision === revision
+            ? current : { library, catalog: nextCatalog, revision });
           setError(false);
         });
       } catch {
@@ -203,7 +254,7 @@ export function App({ loadHeadingFont }: { loadHeadingFont: () => void }) {
 
   useEffect(() => {
     if (!notice) return;
-    const timeout = window.setTimeout(() => setNotice(''), 2400);
+    const timeout = window.setTimeout(() => setNotice(undefined), notice.duration ?? 2400);
     return () => window.clearTimeout(timeout);
   }, [notice]);
 
@@ -214,71 +265,94 @@ export function App({ loadHeadingFont }: { loadHeadingFont: () => void }) {
 
   const persistWishes = useCallback((next: string[]) => {
     const saved = setStored(WISH_KEY, next);
-    setWishes(next);
-    if (!saved) setNotice('浏览器暂时无法保存想做记录');
+    setWishes(wishState.current = next);
+    if (!saved) announce('浏览器暂时无法保存想做记录');
     return saved;
-  }, []);
+  }, [announce]);
 
   const persistFeedback = useCallback((next: SwipeFeedback) => {
     feedbackPersisted.current = setStored(SWIPE_FEEDBACK_KEY, next);
-    setFeedback(next);
-    if (!feedbackPersisted.current) setNotice('浏览器暂时无法保存评价');
-  }, []);
+    setFeedback(feedbackState.current = next);
+    if (!feedbackPersisted.current) announce('浏览器暂时无法保存评价');
+  }, [announce]);
 
   const latestFeedback = useCallback(() => {
-    return feedbackPersisted.current ? readSwipeFeedback() ?? feedback : feedback;
-  }, [feedback]);
+    return feedbackPersisted.current ? readSwipeFeedback() ?? feedbackState.current : feedbackState.current;
+  }, []);
+
+  const undoChange = useCallback((key: string, before: SwipeFeedback['ratings'][string] | undefined,
+    after: SwipeFeedback['ratings'][string] | undefined, wasWished: boolean, isWished: boolean) => {
+    const current = latestFeedback();
+    const rating = current?.ratings[key];
+    const currentWishes = wishState.current;
+    if (rating?.timestamp !== after?.timestamp || rating?.action !== after?.action
+      || rating?.addedWish !== after?.addedWish || currentWishes.includes(key) !== isWished) return false;
+    if (wasWished !== isWished) persistWishes(toggleValue(currentWishes, key));
+    if (current && before !== after) {
+      const ratings = { ...current.ratings };
+      if (before) ratings[key] = before;
+      else delete ratings[key];
+      persistFeedback({ ...current, ratings });
+    }
+    return true;
+  }, [latestFeedback, persistFeedback, persistWishes]);
 
   const rateSwipe = useCallback((key: string, action: RatedAction, dwellMs: number) => {
     const current = latestFeedback();
     if (!current) return;
-    const result = toggleSwipeRating(current, key, action, dwellMs, wishes);
+    const before = wishState.current;
+    const result = toggleSwipeRating(current, key, action, dwellMs, before);
     persistFeedback(result.feedback);
-    if (result.wishes !== wishes) persistWishes(result.wishes);
-    return result.rating;
-  }, [latestFeedback, persistFeedback, persistWishes, wishes]);
+    if (result.wishes !== before) persistWishes(result.wishes);
+    const undo = () => undoChange(key, current.ratings[key], result.feedback.ratings[key],
+      before.includes(key), result.wishes.includes(key));
+    if (result.rating !== 'dislike' && before.includes(key) && !result.wishes.includes(key)) {
+      announce('已移出想做', () => { if (undo()) announce('已恢复想做'); }, 4000);
+    }
+    return { rating: result.rating, undo };
+  }, [announce, latestFeedback, persistFeedback, persistWishes, undoChange]);
 
   const toggleWish = useCallback((nail: Nail, image: NailImage) => {
-    if (wishedByStudio(nail, image)) {
-      setNotice('馆主已将这张图加入想做');
-      return;
-    }
     const key = wishKey(nail, image);
     const current = latestFeedback();
-    if (current) {
-      const next = releaseSwipeWish(current, key);
-      if (next !== current) persistFeedback(next);
+    const nextFeedback = current && releaseSwipeWish(current, key);
+    if (nextFeedback && nextFeedback !== current) persistFeedback(nextFeedback);
+    const next = toggleValue(wishState.current, key);
+    const added = next.includes(key);
+    if (persistWishes(next)) {
+      if (added) announce('这张图已加入想做');
+      else announce('已移出想做', () => {
+        if (undoChange(key, current?.ratings[key], nextFeedback?.ratings[key], true, false)) announce('已恢复想做');
+      }, 4000);
     }
-    const next = toggleValue(wishes, key);
-    if (persistWishes(next)) setNotice(next.includes(key) ? '这张图已加入想做' : '已取消这张图的想做');
-  }, [latestFeedback, persistFeedback, persistWishes, wishes]);
+  }, [announce, latestFeedback, persistFeedback, persistWishes, undoChange]);
 
   const rememberList = useCallback(() => {
     const list = gallery.current?.snapshot();
     if (list) history.replaceState(browseState({ ...entry(), list }), '');
   }, []);
 
-  const switchView = useCallback((base: 'feed' | 'gallery', options: { wish?: boolean; start?: FeedStart } = {}) => {
+  const switchView = useCallback((base: 'feed' | 'gallery', options: { wish?: boolean; start?: FeedStart; filters?: Filters } = {}) => {
     if (pendingSwitch.current) return;
     loadCatalog.current?.();
     const currentRoute = readLocation();
     if (currentRoute.baseView === 'gallery') {
       if (!currentRoute.nailId) rememberList();
-      lastGalleryWish.current = currentRoute.filters.wish;
       rememberedGalleries.current[currentRoute.filters.wish ? 'wishes' : 'library'] = {
-        filters: currentRoute.filters, list: entry().list,
+        filters: currentRoute.filters, list: entry().list, visit: currentRoute.galleryVisit,
       };
     }
-    const wish = base === 'gallery' && (options.wish ?? lastGalleryWish.current);
+    const wish = base === 'gallery' && options.wish === true;
     const restored = base === 'gallery' ? rememberedGalleries.current[wish ? 'wishes' : 'library'] : undefined;
-    const filters = restored?.filters ?? { ...emptyFilters(), wish };
+    const filters = options.filters ?? restored?.filters ?? { ...emptyFilters(), wish };
     const applySwitch = (animate: boolean) => {
       updateUrl(params => {
         params.set('mode', base);
         params.delete('nail');
         params.delete('photo');
         writeFilters(params, filters);
-      }, false, browseState({ list: restored?.list, feedStart: options.start }));
+      }, false, browseState({ list: options.filters ? undefined : restored?.list, feedStart: options.start,
+        galleryVisit: options.filters ? Date.now() : restored?.visit }));
       setStageEntering(animate);
       setRoute(readLocation());
     };
@@ -297,7 +371,18 @@ export function App({ loadHeadingFont }: { loadHeadingFont: () => void }) {
   }, [rememberList]);
 
   const openWishGallery = useCallback(() => switchView('gallery', { wish: true }), [switchView]);
+  const goHome = useCallback(() => {
+    if (readLocation().baseView !== 'feed') switchView('feed');
+  }, [switchView]);
   const switchGalleryScope = useCallback((wish: boolean) => switchView('gallery', { wish }), [switchView]);
+  const browseTag = useCallback(({ label, dimension }: DetailTag) => {
+    const filters = emptyFilters();
+    if (dimension === 'colors') filters.colors = [label];
+    else if (dimension) filters.taxonomy[dimension] = [label];
+    else filters.q = label;
+    switchView('gallery', { filters });
+    announce(`正在查看「${label}」款式`);
+  }, [announce, switchView]);
   const shuffleGallery = useCallback((first: string, wish: boolean) => {
     const order = newGalleryOrder(first);
     setGalleryOrders(current => ({ ...current, [wish ? 'wishes' : 'library']: order }));
@@ -334,43 +419,66 @@ export function App({ loadHeadingFont }: { loadHeadingFont: () => void }) {
     }
   }
 
-  const wished = useMemo(() => new Set(wishes), [wishes]);
+  const visibleWishes = useMemo(() => {
+    if (!data || !wishes.length) return wishes;
+    const active = new Set(wishes);
+    return data.library.items.flatMap(nail => nail.images.map(image => wishKey(nail, image))).filter(key => active.has(key));
+  }, [data, wishes]);
+  const wished = useMemo(() => new Set(visibleWishes), [visibleWishes]);
+  useEffect(() => {
+    if (!data) return;
+    const sync = () => syncOfflineWishes(data.library.items, wished, data.revision);
+    sync();
+    window.addEventListener('online', sync);
+    return () => window.removeEventListener('online', sync);
+  }, [data, wished]);
   const playing = route.baseView === 'feed';
+  const toast = <div className="toast-region gallery-toast" role="status">{notice && <div className="toast">
+    {notice.message}{notice.undo && <button type="button" className="toast-action" onClick={() => {
+      setNotice(undefined);
+      notice.undo?.();
+    }}>撤回</button>}
+  </div>}</div>;
 
   return <>
-    <div key={!playing && route.filters.wish ? 'wishes' : route.baseView} className={stageEntering ? 'stage-entering' : undefined}>
+    <div key={playing ? 'feed' : `${route.filters.wish ? 'wishes' : 'gallery'}-${route.galleryVisit ?? ''}`}
+      className={stageEntering ? 'stage-entering' : undefined}>
       {!playing
         ? <Gallery data={data} vision={vision} error={error} onRetry={retry} filters={route.filters} wishes={wished}
+            noteSearch={noteSearch} onHome={goHome}
             galleryOrder={galleryOrders[route.filters.wish ? 'wishes' : 'library']} list={route.list}
             onOpen={openDetail} onWish={toggleWish} galleryRef={gallery}
             onFilters={changeFilters} onScopeChange={switchGalleryScope} onShuffle={shuffleGallery} />
         : <Feed items={data?.library.items ?? entryBatch?.items} vision={data ? vision : entryBatch?.vision}
             catalogReady={Boolean(data)} entryCard={entryBatch?.firstKey} entryAhead={entryBatch?.ahead}
             entryRevision={data?.library.updatedAt === swipeEntry?.updatedAt ? swipeEntry?.revision : undefined}
-            onFirstPhoto={onFirstPhoto} wishes={wishes} feedback={feedback}
+            onFirstPhoto={onFirstPhoto} wishes={visibleWishes} feedback={feedback}
             onFeedback={persistFeedback} onRate={rateSwipe}
             session={feed.current} start={route.feedStart} error={error} onRetry={retry} shuffleRef={feedShuffle}
-            onOpen={openDetail} onWishGallery={openWishGallery} />}
+            onNotice={announce} onTag={browseTag} onHome={goHome} onOpen={openDetail} onWishGallery={openWishGallery} />}
     </div>
 
     {detailNail && detailImage && <Detail key={detailNail.id} nail={detailNail} startImage={detailImage} vision={data ? vision : entryBatch?.vision}
       loadingAlbum={!data} onRetryAlbum={!data && error ? retry : undefined}
-      isWished={image => wishedByStudio(detailNail, image) || wished.has(wishKey(detailNail, image))}
+      loadingNote={Boolean(detailPath && !detailNotes && noteError !== detailPath)}
+      onRetryNote={detailPath && noteError === detailPath ? () => { setNoteError(''); setNoteAttempt(attempt => attempt + 1); } : undefined}
+      notice={toast}
+      isWished={image => wished.has(wishKey(detailNail, image))}
       onImageChange={image => updateUrl(params => {
         if (params.get('nail') === detailNail.id) params.set('photo', imageId(image));
       }, true)}
-      onClose={closeDetail} onWish={image => toggleWish(detailNail, image)}
-      onPlay={route.baseView === 'gallery' ? image => {
+      onTag={browseTag} onClose={closeDetail} onWish={image => toggleWish(detailNail, image)}
+      onPlay={image => {
         updateUrl(params => params.set('photo', imageId(image)), true);
-        switchView('feed', { start: { nailId: detailNail.id, imageId: imageId(image), token: Date.now() } });
-      } : undefined} />}
+        switchView('feed', { start: { nailId: detailNail.id, imageId: imageId(image), token: Date.now(), similar: true } });
+      }} />}
     <div className={`mode-dock-scrim${playing ? ' is-feed' : ''}`} aria-hidden="true" />
-    <ModeDock playing={playing} onChange={nextPlaying => switchView(nextPlaying ? 'feed' : 'gallery')}
+    <ModeDock playing={playing} wishActive={route.filters.wish} onChange={nextPlaying => switchView(nextPlaying ? 'feed' : 'gallery', { wish: false })}
       onShuffle={() => {
         const changed = playing ? feedShuffle.current?.() : gallery.current?.shuffle();
-        setNotice(changed ? '' : '当前没有其他图片可换顺序');
+        announce(changed ? playing ? '已为你换一个不同风格的款' : '已随机换换顺序' : '当前没有其他图片可换顺序');
         return Boolean(changed);
       }} />
-    <div className="toast-region gallery-toast" role="status">{notice && <div className="toast">{notice}</div>}</div>
+    {!(detailNail && detailImage) && toast}
   </>;
 }

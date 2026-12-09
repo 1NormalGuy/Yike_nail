@@ -3,12 +3,12 @@ from contextlib import asynccontextmanager
 from typing import Literal
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import library, media, publish, xhs
-from .config import StudioError
+from .config import PUBLIC, StudioError
 from .crawl import DEFAULT_KEYWORD, Crawl
 from .jobs import Jobs
 
@@ -29,6 +29,7 @@ app = FastAPI(title="Yike Studio", docs_url=None, redoc_url=None, openapi_url=No
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 collection_jobs = Jobs()
 publish_jobs = Jobs()
+VISION_FILE = PUBLIC / "data/vision.json"
 ORIGINS = {
     f"http://{host}:{port}"
     for host in ("127.0.0.1", "localhost")
@@ -162,9 +163,38 @@ def extract_palette(payload: PaletteInput):
 @app.get("/api/nails")
 def get_nails():
     with library.lock:
+        revision = _library_revision()
         data = library.library()
         sync_states = publish.note_sync_states(data["items"])
-        return {"library": data, "catalog": library.catalog(), "syncStates": sync_states}
+        return {"library": data, "catalog": library.catalog(), "syncStates": sync_states, "revision": revision}
+
+
+def _file_revision(path):
+    try:
+        stat = path.stat()
+    except FileNotFoundError:
+        return ""
+    return f"{stat.st_mtime_ns}:{stat.st_size}"
+
+
+def _library_revision():
+    try:
+        remote = publish.git("rev-parse", "--verify", publish.REMOTE).stdout.strip()
+    except StudioError:
+        remote = ""
+    return "|".join((_file_revision(library.NAILS_FILE), _file_revision(library.CATALOG_FILE), remote))
+
+
+@app.get("/api/nails/revision")
+def nails_revision():
+    return {"revision": _library_revision(), "visionRevision": _file_revision(VISION_FILE)}
+
+
+@app.get("/api/nails/vision")
+def get_vision():
+    if VISION_FILE.is_file():
+        return FileResponse(VISION_FILE, media_type="application/json")
+    return None
 
 
 @app.post("/api/nails/batch")

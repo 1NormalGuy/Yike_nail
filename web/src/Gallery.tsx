@@ -1,12 +1,15 @@
-import { memo, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type Ref } from 'react';
+import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
 import { flushSync } from 'react-dom';
 import { ChevronUp, Images, Play, Search, SlidersHorizontal, X } from 'lucide-react';
 import {
-  dimensions, emptyFilters, emptyTaxonomy, imageId, matchesNail, wishedByStudio, wishKey,
-  type Catalog, type Dimension, type Filters, type Library, type Nail, type NailImage, type Taxonomy,
+  dimensions, emptyFilters, emptyTaxonomy, imageId, toggleValue, wishedByStudio,
+  type Catalog, type Filters, type Library, type Nail, type NailImage,
 } from './data';
+import { buildGalleryIndex, extendGalleryCatalog, galleryMatches } from './gallerySearch';
+import { colorSwatches, photoPalette, type PhotoVision } from './photoVision';
 import type { VisionIndex } from './recommend';
-import { BrowseHeader, CloseButton, Dialog, EmptyArt, Palette, Photo, SourceLink, TagOptions, WishButton } from './ui';
+import { BrowseHeader, CloseButton, Dialog, EmptyArt, Palette, Photo, SourceLink, Swatch, TagOptions, WishButton } from './ui';
+import './gallery.css';
 
 const FIRST_CARD_KEY = 'yike-gallery-first-card';
 const PAGE_SIZE = 30;
@@ -42,58 +45,22 @@ function shuffleRank(key: string, seed: number, previousFirst: string) {
   return Math.imul(hash ^ (hash >>> 16), 0x85ebca6b) >>> 0;
 }
 
-function photoSearchTerms(nail: Nail, image: NailImage, vision?: VisionIndex) {
-  const photo = vision?.items[imageId(image)];
-  const terms = nail.siteTags ?? [];
-  if (!vision || !photo) return terms;
-  const { vocab } = vision;
-  return [...terms, photo.cap, vocab.colors[photo.pc], photo.sc > 0 ? vocab.colors[photo.sc] : '', vocab.shape[photo.ns],
-    ...photo.lf.map(tag => vocab.luster[tag]), ...photo.cr.map(tag => vocab.craft[tag]), ...photo.vb.map(tag => vocab.vibe[tag])];
-}
-
-function previewPalette(nail: Nail, image: NailImage, vision?: VisionIndex) {
-  const record = vision?.items[imageId(image)];
-  const labels = [...dimensions.flatMap(key => nail.taxonomy[key]), ...nail.customTags, ...(nail.siteTags ?? [])];
-  if (record && vision) {
-    labels.push(vision.vocab.colors[record.pc], vision.vocab.colors[record.sc], ...record.vb.map(tag => vision.vocab.vibe[tag]));
-  }
-  if (labels.some(label => /暗黑|酷黑/.test(label))) return nail.palette;
-
-  const colors: string[] = [];
-  const dark: string[] = [];
-  for (const color of nail.palette) {
-    const rgb = [1, 3, 5].map(offset => Number.parseInt(color.slice(offset, offset + 2), 16));
-    (Math.max(...rgb) < 35 ? dark : colors).push(color);
-  }
-  return colors.length === 2 && dark.length ? [...colors, dark[0]] : colors;
-}
-
-function NailCard({ nail, image, vision, wished, onWish, onOpen, eager, showSource }: {
+function NailCard({ nail, image, visual, wished, onWish, onOpen, eager, showSource, observeCard }: {
   nail: Nail; image: NailImage; wished: boolean; onWish: () => void; onOpen: () => void; eager: boolean; showSource: boolean;
-  vision?: VisionIndex;
+  visual?: PhotoVision; observeCard: (element: HTMLDivElement | null) => void | (() => void);
 }) {
-  const content = useRef<HTMLDivElement>(null);
-  const [height, setHeight] = useState(0);
-  useLayoutEffect(() => {
-    const element = content.current;
-    if (!element) return;
-    const measure = () => setHeight(Math.ceil(element.getBoundingClientRect().height));
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
-  const tags = [nail.taxonomy.styles[0], nail.taxonomy.shapes[0] || nail.taxonomy.moods[0]]
-    .filter(Boolean);
+  const tags = [visual?.taxonomy.styles[0] || nail.taxonomy.styles[0],
+    (visual?.usable && visual.shape) || nail.taxonomy.shapes[0] || nail.taxonomy.moods[0]].filter(Boolean);
   const position = nail.images.indexOf(image) + 1;
-  const palette = previewPalette(nail, image, vision);
-  return <article className="masonry-item" data-photo={imageId(image)} style={{ '--card-height': height } as CSSProperties}>
-    <div className="nail-card" ref={content}>
+  const palette = photoPalette(nail, image, visual);
+  return <article className="masonry-item" data-photo={imageId(image)}>
+    <div className="nail-card" ref={observeCard}>
       <div className="card-visual">
         <Photo key={image.src} image={image} alt={nail.title} eager={eager} />
         {nail.sourceType === 'video_cover' ? <span className="image-count"><Play size={12} /> 视频封面</span>
           : nail.images.length > 1 && <span className="image-count mono"><Images size={13} /> {position}/{nail.images.length}</span>}
-        <WishButton wished={wished} locked={wishedByStudio(nail, image)} className="card-heart" onClick={onWish} />
+        {wishedByStudio(nail, image) && <span className="image-count card-curator">馆主推荐</span>}
+        <WishButton wished={wished} className="card-heart" onClick={onWish} />
         {showSource && <SourceLink href={nail.sourceUrl} className="card-source" iconOnly />}
       </div>
       <div className="card-caption">
@@ -114,34 +81,102 @@ function Skeleton() {
   </div>;
 }
 
-function FilterSheet({ catalog, initial, onApply, onClose }: {
-  catalog: Catalog; initial: Taxonomy; onApply: (values: Taxonomy) => void; onClose: () => void;
+type GallerySelection = Pick<Filters, 'taxonomy' | 'colors'>;
+const filterGroups = ['colors', ...dimensions] as const;
+
+function FilterSheet({ catalog, colorLabels, initial, countMatches, unit, onApply, onClose }: {
+  catalog: Catalog; colorLabels: string[]; initial: GallerySelection; countMatches: (draft: GallerySelection) => number;
+  unit: string; onApply: (draft: GallerySelection) => void; onClose: () => void;
 }) {
-  const [draft, setDraft] = useState(initial);
-  const [group, setGroup] = useState<Dimension>(() => dimensions.find(key => initial[key].length > 0) ?? dimensions[0]);
-  const hasDraft = dimensions.some(key => draft[key].length > 0);
+  const [draft, setDraft] = useState(() => ({ colors: initial.colors, taxonomy: initial.taxonomy }));
+  const selection = (key: typeof filterGroups[number]) => key === 'colors' ? draft.colors : draft.taxonomy[key];
+  const [group, setGroup] = useState<typeof filterGroups[number]>(() => filterGroups.find(key => selection(key).length) ?? 'colors');
+  const hasDraft = filterGroups.some(key => selection(key).length > 0);
+  const count = countMatches(draft);
   return <Dialog title="筛选美甲" className="filter-dialog" onClose={onClose} onEdgeBack={onClose}>
     <header className="filter-sheet-header"><h2>筛选</h2><CloseButton onClose={onClose} /></header>
     <div className="filter-groups" role="group" aria-label="筛选类别">
-      {dimensions.map(key => <button type="button" key={key} aria-pressed={group === key}
+      {filterGroups.map(key => <button type="button" key={key} aria-pressed={group === key}
         onClick={() => setGroup(key)}>
-        <span>{catalog[key].label}</span>
-        {draft[key].length > 0 && <small aria-label={`已选 ${draft[key].length} 项`}>{draft[key].length}</small>}
+        <span>{key === 'colors' ? '色系' : catalog[key].label}</span>
+        {selection(key).length > 0 && <small aria-label={`已选 ${selection(key).length} 项`}>{selection(key).length}</small>}
       </button>)}
     </div>
     <div className="filter-options" key={group}>
-      <TagOptions catalog={catalog} values={draft} onChange={setDraft} keys={[group]} hideLegends />
+      {group === 'colors' ? <div className="pills" role="group" aria-label="色系">
+        {colorLabels.map(label => <button type="button" className="pill" key={label}
+          aria-pressed={draft.colors.includes(label)} onClick={() => setDraft({ ...draft, colors: toggleValue(draft.colors, label) })}>
+          {colorSwatches[label] && <Swatch color={colorSwatches[label]} />}{label}
+        </button>)}
+      </div> : <TagOptions catalog={catalog} values={draft.taxonomy} onChange={taxonomy => setDraft({ ...draft, taxonomy })}
+        keys={[group]} hideLegends />}
     </div>
     <footer className="filter-sheet-footer">
-      <button type="button" className="text-button" disabled={!hasDraft} onClick={() => setDraft(emptyTaxonomy())}>清空筛选</button>
-      <button type="button" className="button primary" onClick={() => onApply(draft)}>查看结果</button>
+      <button type="button" className="text-button" disabled={!hasDraft}
+        onClick={() => setDraft({ taxonomy: emptyTaxonomy(), colors: [] })}>清空筛选</button>
+      <button type="button" className="button primary" disabled={!count} onClick={() => onApply(draft)}>
+        {count ? `查看 ${count} ${unit}结果` : '暂无匹配，试试减少条件'}
+      </button>
     </footer>
   </Dialog>;
 }
 
-export const Gallery = memo(function Gallery({ data, vision, error, onRetry, filters, wishes, galleryOrder, list, onFilters, onOpen,
-  onWish, galleryRef, onScopeChange, onShuffle }: {
+function useMasonry() {
+  const cards = useRef(new Set<HTMLDivElement>());
+  const added = useRef(new Set<HTMLDivElement>());
+  const observer = useRef<ResizeObserver>(undefined);
+
+  function setHeight(element: Element, height: number) {
+    if (element.parentElement) element.parentElement.style.setProperty('--card-height', String(Math.ceil(height)));
+  }
+
+  useLayoutEffect(() => {
+    if (typeof ResizeObserver !== 'function') {
+      const resize = () => [...cards.current].map(card => [card, card.getBoundingClientRect().height] as const)
+        .forEach(([card, height]) => setHeight(card, height));
+      window.addEventListener('resize', resize);
+      return () => window.removeEventListener('resize', resize);
+    }
+    const pending = new Map<Element, number>();
+    let frame = 0;
+    const resize = new ResizeObserver(entries => {
+      for (const { target, borderBoxSize } of entries) {
+        pending.set(target, borderBoxSize?.[0]?.blockSize ?? target.getBoundingClientRect().height);
+      }
+      if (!frame) frame = window.requestAnimationFrame(() => {
+        frame = 0;
+        pending.forEach((height, card) => { if (card.isConnected) setHeight(card, height); });
+        pending.clear();
+      });
+    });
+    observer.current = resize;
+    cards.current.forEach(card => resize.observe(card, { box: 'border-box' }));
+    return () => { window.cancelAnimationFrame(frame); resize.disconnect(); observer.current = undefined; };
+  }, []);
+
+  useLayoutEffect(() => {
+    [...added.current].map(card => [card, card.getBoundingClientRect().height] as const)
+      .forEach(([card, height]) => setHeight(card, height));
+    added.current.clear();
+  });
+
+  return useCallback((element: HTMLDivElement | null) => {
+    if (!element) return;
+    cards.current.add(element);
+    added.current.add(element);
+    observer.current?.observe(element, { box: 'border-box' });
+    return () => {
+      observer.current?.unobserve(element);
+      added.current.delete(element);
+      cards.current.delete(element);
+    };
+  }, []);
+}
+
+export const Gallery = memo(function Gallery({ data, vision, noteSearch, error, onRetry, filters, wishes, galleryOrder, list, onFilters, onOpen,
+  onWish, galleryRef, onScopeChange, onShuffle, onHome }: {
   data?: { library: Library; catalog: Catalog }; vision?: VisionIndex; error: boolean; onRetry: () => void;
+  noteSearch?: Record<string, string>; onHome?: () => void;
   filters: Filters; wishes: Set<string>; galleryOrder: ReturnType<typeof newGalleryOrder>; list?: GalleryListState;
   onFilters: (filters: Filters) => void; onOpen: (nail: Nail, image: NailImage) => void;
   onWish: (nail: Nail, image: NailImage) => void; galleryRef: Ref<GalleryHandle>;
@@ -149,6 +184,8 @@ export const Gallery = memo(function Gallery({ data, vision, error, onRetry, fil
 }) {
   const [filterOpen, setFilterOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(list?.searchOpen ?? false);
+  const [draftQuery, setDraftQuery] = useState(filters.q);
+  const [composing, setComposing] = useState(false);
   const [limit, setLimit] = useState(list?.limit ?? PAGE_SIZE);
   const [scrolled, setScrolled] = useState(() => window.scrollY > 8);
   const searchToggle = useRef<HTMLButtonElement>(null);
@@ -156,6 +193,7 @@ export const Gallery = memo(function Gallery({ data, vision, error, onRetry, fil
   const sentinel = useRef<HTMLDivElement>(null);
   const restoreScroll = useRef(list?.scroll ?? 0);
   const restored = useRef(false);
+  const observeCard = useMasonry();
 
   useEffect(() => {
     const update = () => setScrolled(window.scrollY > 8);
@@ -174,20 +212,15 @@ export const Gallery = memo(function Gallery({ data, vision, error, onRetry, fil
   }, [data]);
 
   const items = data?.library.items;
-  const wished = (nail: Nail, image: NailImage) => wishedByStudio(nail, image) || wishes.has(wishKey(nail, image));
-  const cards = useMemo(() => (items ?? []).flatMap(nail => {
-    const images = filters.wish
-      ? nail.images.filter(image => wishedByStudio(nail, image) || wishes.has(wishKey(nail, image)))
-      : nail.images.slice(0, 1);
-    const searchPhotos = filters.wish && filters.q.trim();
-    return images.filter(image => matchesNail(nail, filters, searchPhotos ? photoSearchTerms(nail, image, vision) : undefined))
-      .map(image => {
-        const key = wishKey(nail, image);
-        const rank = shuffleRank(key, galleryOrder.seed, galleryOrder.previousCard);
-        return { nail, image, key, rank };
-      });
-  }).sort((first, second) => first.rank - second.rank), [items, filters, wishes, vision, galleryOrder]);
-  const firstCard = cards[0]?.key;
+  const searchIndex = useMemo(() => buildGalleryIndex(items ?? [], vision, noteSearch), [items, vision, noteSearch]);
+  const catalog = useMemo(() => data && extendGalleryCatalog(data.catalog, vision), [data, vision]);
+  const cards = useMemo(() => galleryMatches(searchIndex, filters, wishes)
+    .map(card => {
+      const orderKey = filters.wish ? card.key : card.nail.id;
+      return { ...card, orderKey, rank: shuffleRank(orderKey, galleryOrder.seed, galleryOrder.previousCard) };
+    })
+    .sort((first, second) => first.rank - second.rank), [searchIndex, filters, wishes, galleryOrder]);
+  const firstCard = cards[0]?.orderKey;
 
   useImperativeHandle(galleryRef, () => ({
     snapshot: () => ({ scroll: window.scrollY, limit, searchOpen }),
@@ -218,11 +251,19 @@ export const Gallery = memo(function Gallery({ data, vision, error, onRetry, fil
     return () => observer.disconnect();
   }, [limit, cards.length]);
 
-  function apply(next: Filters) {
+  const apply = useCallback((next: Filters) => {
     onFilters(next);
     setLimit(PAGE_SIZE);
     window.scrollTo({ top: 0, behavior: 'instant' });
-  }
+  }, [onFilters]);
+
+  useEffect(() => setDraftQuery(filters.q), [filters.q]);
+  useEffect(() => {
+    const q = draftQuery.trim();
+    if (composing || q === filters.q.trim()) return;
+    const timeout = window.setTimeout(() => apply({ ...filters, q }), 200);
+    return () => window.clearTimeout(timeout);
+  }, [draftQuery, composing, filters, apply]);
 
   function closeSearch() {
     searchToggle.current?.focus({ preventScroll: true });
@@ -239,21 +280,34 @@ export const Gallery = memo(function Gallery({ data, vision, error, onRetry, fil
     searchInput.current?.focus({ preventScroll: true });
   }
 
-  const filterCount = dimensions.reduce((count, key) => count + filters.taxonomy[key].length, 0);
-  const hasFilters = filterCount > 0 || Boolean(filters.q);
-  const clearFilters = () => apply({ ...emptyFilters(), wish: filters.wish });
+  const filterCount = dimensions.reduce((count, key) => count + filters.taxonomy[key].length, filters.colors.length);
+  const hasFilters = filterCount > 0 || Boolean(filters.q.trim());
+  const unit = filters.wish ? '张' : '款';
+  const clearFilters = () => { setDraftQuery(''); apply({ ...emptyFilters(), wish: filters.wish }); };
+  const clearSearch = () => {
+    setDraftQuery('');
+    if (filters.q) apply({ ...filters, q: '' });
+  };
   const searchPanel = <div className="gallery-search" id="gallery-search" data-open={searchOpen || undefined}
     inert={!searchOpen} aria-hidden={!searchOpen}>
     <div className="gallery-search-clip">
-      <form className="gallery-search-form" role="search" onSubmit={event => { event.preventDefault(); closeSearch(); }}
-        onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); closeSearch(); } }}>
+      <form className="gallery-search-form" role="search" onSubmit={event => {
+        event.preventDefault();
+        if (composing) return;
+        if (draftQuery.trim() !== filters.q.trim()) apply({ ...filters, q: draftQuery.trim() });
+        closeSearch();
+      }} onKeyDown={event => {
+        if (event.key === 'Escape' && !event.nativeEvent.isComposing) { event.preventDefault(); closeSearch(); }
+      }}>
         <div className="search-box">
           <Search size={17} aria-hidden="true" />
-          <input ref={searchInput} value={filters.q} type="search" enterKeyHint="search"
+          <input ref={searchInput} value={draftQuery} type="search" enterKeyHint="search"
             placeholder={filters.wish ? '搜索想做' : '搜索美甲'} aria-label={filters.wish ? '搜索想做的图片' : '搜索款式、笔记或标签'}
-            onChange={event => apply({ ...filters, q: event.target.value })} />
-          {filters.q && <button type="button" className="icon-button search-clear" aria-label="清空搜索"
-            onClick={() => { apply({ ...filters, q: '' }); searchInput.current?.focus({ preventScroll: true }); }}>
+            onCompositionStart={() => setComposing(true)}
+            onCompositionEnd={event => { setDraftQuery(event.currentTarget.value); setComposing(false); }}
+            onChange={event => setDraftQuery(event.target.value)} />
+          {draftQuery && <button type="button" className="icon-button search-clear" aria-label="清空搜索"
+            onClick={() => { clearSearch(); searchInput.current?.focus({ preventScroll: true }); }}>
             <X size={15} aria-hidden="true" />
           </button>}
         </div>
@@ -266,7 +320,7 @@ export const Gallery = memo(function Gallery({ data, vision, error, onRetry, fil
 
   return <>
     <a className="skip-link" href="#gallery-content">跳到美甲列表</a>
-    <BrowseHeader scrolled={scrolled} below={searchPanel} wishCount={wishes.size} wishActive={filters.wish}
+    <BrowseHeader scrolled={scrolled} below={searchPanel} wishCount={wishes.size} wishActive={filters.wish} onHome={onHome}
       onWish={() => onScopeChange(!filters.wish)}>
       <button ref={searchToggle} type="button" className="icon-button gallery-tool" aria-label="搜索" title="搜索"
         aria-controls="gallery-search" aria-expanded={searchOpen} aria-description={filters.q ? `当前关键字 ${filters.q}` : undefined}
@@ -279,17 +333,30 @@ export const Gallery = memo(function Gallery({ data, vision, error, onRetry, fil
         aria-expanded={filterOpen} aria-haspopup="dialog" disabled={!data}
         onClick={event => { event.currentTarget.focus({ preventScroll: true }); setFilterOpen(true); }}>
         <SlidersHorizontal size={20} aria-hidden="true" />
+        {filterCount > 0 && <span className="wish-count" aria-hidden="true">{filterCount}</span>}
       </button>
     </BrowseHeader>
 
     <main id="gallery-content" className="gallery-shell" aria-label={filters.wish ? '想做' : '细心挑'}>
       {data && <>
-        <span className="sr-only" role="status">{hasFilters && `找到 ${cards.length} 项结果`}</span>
+        {filters.wish && <div className="wish-context">
+          <h1>我的想做 <span>· 共 {wishes.size} 张</span></h1>
+          <button type="button" className="text-button" onClick={() => onScopeChange(false)}>浏览全部款式</button>
+        </div>}
+        {hasFilters && <div className="active-gallery-filters" role="group" aria-label="当前筛选条件">
+          <span role="status">共 {cards.length} {unit}</span>
+          {filters.q.trim() && <FilterChip label={`搜索：${filters.q}`} remove={clearSearch} />}
+          {filters.colors.map(label => <FilterChip key={`colors-${label}`} label={label} color={colorSwatches[label]}
+            remove={() => apply({ ...filters, colors: toggleValue(filters.colors, label) })} />)}
+          {dimensions.flatMap(group => filters.taxonomy[group].map(label => <FilterChip key={`${group}-${label}`} label={label}
+            remove={() => apply({ ...filters, taxonomy: { ...filters.taxonomy, [group]: toggleValue(filters.taxonomy[group], label) } })} />))}
+          <button type="button" className="text-button" onClick={clearFilters}>清空</button>
+        </div>}
         {cards.length > 0 ? <>
           <div className="masonry" aria-label="美甲款式">
-            {cards.slice(0, limit).map(({ nail, image, key }, index) => <NailCard key={key}
-              nail={nail} image={image} vision={vision} wished={wished(nail, image)} showSource={filters.wish}
-              onWish={() => onWish(nail, image)} onOpen={() => onOpen(nail, image)} eager={index < 5} />)}
+            {cards.slice(0, limit).map(({ nail, image, key, visual }, index) => <NailCard key={key}
+              nail={nail} image={image} visual={visual} wished={wishes.has(key)} showSource={filters.wish}
+              onWish={() => onWish(nail, image)} onOpen={() => onOpen(nail, image)} eager={index < 5} observeCard={observeCard} />)}
           </div>
           {limit < cards.length && <div ref={sentinel} className="load-more">
             <button type="button" className="button" onClick={() => setLimit(limit + PAGE_SIZE)}>加载更多</button>
@@ -300,8 +367,9 @@ export const Gallery = memo(function Gallery({ data, vision, error, onRetry, fil
             : items?.length ? '当前筛选下没有美甲' : '还没有收录美甲'}</h2>
           {hasFilters && <button type="button" className="button" onClick={clearFilters}>清空筛选</button>}
         </div>}
-        {filterOpen && <FilterSheet catalog={data.catalog} initial={filters.taxonomy} onClose={() => setFilterOpen(false)}
-          onApply={taxonomy => { apply({ ...filters, taxonomy }); setFilterOpen(false); }} />}
+        {filterOpen && catalog && <FilterSheet catalog={catalog} colorLabels={vision?.vocab.colors.slice(1) ?? Object.keys(colorSwatches)}
+          initial={filters} unit={unit} countMatches={draft => galleryMatches(searchIndex, { ...filters, ...draft }, wishes).length}
+          onClose={() => setFilterOpen(false)} onApply={draft => { apply({ ...filters, ...draft }); setFilterOpen(false); }} />}
       </>}
 
       {!data && (error ? <div className="empty">
@@ -312,3 +380,9 @@ export const Gallery = memo(function Gallery({ data, vision, error, onRetry, fil
 
   </>;
 });
+
+function FilterChip({ label, color, remove }: { label: string; color?: string; remove: () => void }) {
+  return <button type="button" className="pill gallery-filter-chip" aria-label={`移除 ${label}`} onClick={remove}>
+    {color && <Swatch color={color} />}<span>{label}</span><X size={13} aria-hidden="true" />
+  </button>;
+}

@@ -1,8 +1,9 @@
 import { memo, useCallback, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type Ref } from 'react';
 import { RotateCcw, Shuffle, Sparkles } from 'lucide-react';
 import { getStored, photoAsset, setStored, wishKey, type Nail, type NailImage } from './data';
+import type { DetailTag } from './Detail';
 import { FeedCard } from './FeedCard';
-import { buildClusterCandidates, tasteRecipe, type ClusterCard, type RatedAction, type TasteProfileState, type VisionIndex } from './recommend';
+import { buildClusterCandidates, similarClusters, tasteRecipe, VISION_VOCAB, type ClusterCard, type RatedAction, type TasteProfileState, type VisionIndex } from './recommend';
 import {
   emptySwipeFeedback, emptySwipeQueue, indexPhotos, initializeSwipe, packSwipeBatch, previewNext, ratingFor,
   readSwipeQueue, reconcileSwipeQueue, SWIPE_ENTRY_KEY, SWIPE_QUEUE_KEY, tasteFromFeedback,
@@ -11,6 +12,8 @@ import {
 import { BrowseHeader, CloseButton, Dialog } from './ui';
 
 const HINT_KEY = 'yike-swipe-queue-hint-seen';
+const HINT_PROGRESS_KEY = 'yike-swipe-hint-progress';
+const UNDO_MS = 2500;
 const ANIMATION_FALLBACK_MS = 380;
 const CARD_GAP = 6;
 const TAP_SLOP = 12;
@@ -21,7 +24,7 @@ const WHEEL_IDLE_MS = 140;
 const WHEEL_THRESHOLD = 28;
 const LOOKAHEAD = 4;
 
-export interface FeedStart { nailId: string; imageId: string; token: number }
+export interface FeedStart { nailId: string; imageId: string; token: number; similar?: boolean }
 export interface FeedSession { queue?: SwipeQueue; ahead?: string[] }
 
 type Axis = 'x' | 'y';
@@ -60,39 +63,57 @@ function dominantAxis(dx: number, dy: number): Axis | undefined {
   if (y > AXIS_DOMINANCE * x) return 'y';
 }
 
-function Recipe({ profile, onClose, onExplore, onReset }: {
-  profile: TasteProfileState; onClose: () => void; onExplore: () => void; onReset: () => void;
+function Recipe({ profile, vocab, onClose, onExplore, onReset, onTag }: {
+  profile: TasteProfileState; vocab: typeof VISION_VOCAB; onClose: () => void; onExplore: () => void; onReset: () => void;
+  onTag: (tag: DetailTag) => void;
 }) {
+  const [confirming, setConfirming] = useState(false);
   const recipe = tasteRecipe(profile);
   const rows = [
     ['偏爱色系', recipe.topColors], ['深浅与质感', recipe.topQualities], ['理想甲型', recipe.topShapes],
     ['心动工艺', recipe.topCrafts], ['较少推荐', recipe.avoidItems],
   ] as const;
+  const tag = (label: string): DetailTag => ({ label, dimension: vocab.colors.includes(label) ? 'colors'
+    : vocab.shape.includes(label) ? 'shapes'
+    : vocab.luster.includes(label) || vocab.craft.includes(label) ? 'styles' : undefined });
   return <Dialog title="我的审美配方" className="taste-recipe" onClose={onClose}>
     <CloseButton onClose={onClose} />
     <h2><Sparkles size={21} /> 我的审美配方</h2>
     {recipe.steps < 6
-      ? <p className="taste-intro">已有 {recipe.steps} / 6 张评价。左右滑表态可生成审美配方。</p>
+      ? <><p className="taste-intro">已有 {recipe.steps} / 6 张评价。左右滑表态可生成审美配方。</p>
+        <div className="taste-progress" aria-hidden="true">{Array.from({ length: 6 }, (_, index) => (
+          <span key={index} data-filled={index < recipe.steps || undefined} />
+        ))}</div></>
       : <dl className="taste-values">
-        {rows.map(([name, values]) => <div key={name}>
-          <dt>{name}</dt><dd>{values.length ? values.map(value => <span key={value}>{value}</span>) : '待发现'}</dd>
+        {rows.map(([name, values]) => <div key={name} data-negative={name === '较少推荐' || undefined}>
+          <dt>{name}</dt><dd>{values.length ? values.map(value => name === '较少推荐'
+            ? <span key={value}>{value}</span>
+            : <button key={value} type="button" onClick={() => { onClose(); onTag(tag(value)); }}>{value}</button>) : '待发现'}</dd>
         </div>)}
       </dl>}
-    <div className="taste-actions">
-      <button type="button" className="button" onClick={onExplore}><Shuffle size={15} />换换口味</button>
-      <button type="button" className="button" onClick={onReset}><RotateCcw size={15} />重置偏好</button>
-    </div>
+    {confirming ? <div className="taste-confirm" role="group" aria-label="确认重置偏好">
+      <p>重置后会重新开始推荐，「想做」中的收藏会保留。</p>
+      <div className="taste-actions">
+        <button type="button" className="button" onClick={() => setConfirming(false)}>取消</button>
+        <button type="button" className="button primary" onClick={onReset}>确认重置</button>
+      </div>
+    </div> : <div className="taste-actions">
+      <button type="button" className="button" disabled={!recipe.steps} onClick={onExplore}><Shuffle size={15} />换换口味</button>
+      <button type="button" className="button" disabled={!recipe.steps} onClick={() => setConfirming(true)}><RotateCcw size={15} />重置偏好</button>
+    </div>}
   </Dialog>;
 }
 
 export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard, entryAhead, entryRevision, onFirstPhoto, wishes,
-  feedback, onFeedback, onRate, session, start, error, onRetry, onOpen, onWishGallery, shuffleRef }: {
+  feedback, onFeedback, onRate, session, start, error, onRetry, onOpen, onWishGallery, onNotice, onTag, onHome, shuffleRef }: {
   items?: Nail[]; vision?: VisionIndex; wishes: string[]; feedback?: SwipeFeedback;
   catalogReady: boolean; entryCard?: string; entryAhead?: string[]; entryRevision?: string; onFirstPhoto: () => void;
   onFeedback: (feedback: SwipeFeedback) => void;
-  onRate: (key: string, action: RatedAction, dwellMs: number) => CardRating | undefined;
+  onRate: (key: string, action: RatedAction, dwellMs: number) => { rating: CardRating; undo: () => boolean } | undefined;
   session: FeedSession; start?: FeedStart; error: boolean; onRetry: () => void;
   onOpen: (nail: Nail, image: NailImage) => void; onWishGallery: () => void;
+  onNotice: (message: string, undo?: () => void, duration?: number) => void;
+  onTag: (tag: DetailTag) => void; onHome: () => void;
   shuffleRef: Ref<() => boolean>;
 }) {
   const candidates = useMemo(() => buildClusterCandidates(items ?? [], vision), [items, vision]);
@@ -110,7 +131,7 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
   const [motion, setMotion] = useState<CardMotion>();
   const [recipeOpen, setRecipeOpen] = useState(false);
   const [wishPulse, setWishPulse] = useState(0);
-  const [hint, setHint] = useState(() => !getStored(HINT_KEY, false));
+  const [hint, setHint] = useState(() => getStored(HINT_KEY, false) ? 3 : getStored(HINT_PROGRESS_KEY, 0));
   const [announcement, setAnnouncement] = useState('');
   const [edgeMessage, setEdgeMessage] = useState('');
   const feedHome = useRef<HTMLDivElement>(null);
@@ -118,6 +139,7 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
   const wheelGesture = useRef<WheelGesture | undefined>(undefined);
   const suppressClick = useRef(false);
   const animating = useRef(false);
+  const undoRating = useRef<{ run: () => void; until: number } | undefined>(undefined);
   const animationTimer = useRef<number | undefined>(undefined);
   const edgeTimer = useRef<number | undefined>(undefined);
   const shownAt = useRef(0);
@@ -230,14 +252,23 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
       onFeedback(preferences);
     }
     if (catalogReady) next = reconcileSwipeQueue(next, cards);
-    if (start && start.token !== next.startToken) {
+    if (start && start.token !== next.startToken && (!start.similar || catalogReady)) {
       const key = JSON.stringify([start.nailId, start.imageId]);
-      if (cards.has(key)) {
+      const anchor = cards.get(key);
+      if (anchor) {
         const knownIndex = next.keys.indexOf(key);
         const currentIndex = knownIndex >= 0 ? knownIndex : Math.min(next.currentIndex + 1, next.keys.length);
         const keys = [...next.keys];
         if (knownIndex < 0) keys.splice(currentIndex, 0, key);
-        next = { ...next, keys, currentIndex };
+        if (start.similar) {
+          const recommendations = similarClusters(anchor, candidates).map(card => wishKey(card.nail, card.image));
+          const recommended = new Set(recommendations);
+          const prefix = keys.slice(0, currentIndex).filter(key => !recommended.has(key));
+          const tail = keys.slice(currentIndex + 1).filter(key => !recommended.has(key));
+          next = { ...next, keys: [...prefix, key, ...recommendations, ...tail], currentIndex: prefix.length };
+          session.ahead = [];
+          setPreviewKeys([]);
+        } else next = { ...next, keys, currentIndex };
       }
       next = { ...next, startToken: start.token };
     }
@@ -260,10 +291,12 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
     window.clearTimeout(edgeTimer.current);
   }, []);
 
-  function hideHint() {
-    if (!hint) return;
-    setHint(false);
-    setStored(HINT_KEY, true);
+  function completeHint(axis: Axis) {
+    const next = hint | (axis === 'x' ? 1 : 2);
+    if (next === hint) return;
+    setHint(next);
+    setStored(HINT_PROGRESS_KEY, next);
+    if (next === 3) setStored(HINT_KEY, true);
   }
 
   useImperativeHandle(shuffleRef, () => () => {
@@ -282,7 +315,6 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
     const currentIndex = from.currentIndex + 1;
     const keys = [...from.keys];
     keys.splice(currentIndex, 0, wishKey(next.nail, next.image));
-    hideHint();
     setEdgeMessage('');
     setAnnouncement(`已换顺序。${next.nail.title}`);
     session.ahead = [];
@@ -323,7 +355,6 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
 
   function step(offset: Direction, rating?: { direction: Direction; message: string }) {
     if (animating.current) return;
-    hideHint();
     const neighbor = offset === 1 ? upcoming : previous;
     if (!neighbor) {
       returnCard();
@@ -331,6 +362,7 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
       announceEdge(offset, rating?.message);
       return;
     }
+    if (!rating) completeHint('y');
     setEdgeMessage('');
     const currentIndex = queue.currentIndex + offset;
     const firstView = currentIndex === queue.keys.length;
@@ -398,16 +430,65 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
 
   function rate(action: RatedAction) {
     if (!current || animating.current) return;
-    const result = onRate(currentKey, action, performance.now() - shownAt.current);
-    if (!result) {
+    const change = onRate(currentKey, action, performance.now() - shownAt.current);
+    if (!change) {
       returnCard();
       return;
     }
+    completeHint('x');
+    const result = change.rating;
     const message = result === 'like' ? '已喜欢' : result === 'dislike' ? '已标为不喜欢'
       : action === 'like' ? '已取消喜欢' : '已取消不喜欢';
     if (result === 'like') setWishPulse(value => value + 1);
     step(1, { direction: action === 'like' ? 1 : -1, message });
+    undoRating.current = undefined;
+    if (result === 'dislike') {
+      const run = () => {
+        undoRating.current = undefined;
+        if (!change.undo()) return;
+        window.clearTimeout(animationTimer.current);
+        animating.current = false;
+        setMotion(undefined);
+        const currentQueue = session.queue ?? queue;
+        const index = currentQueue.keys.indexOf(currentKey);
+        if (index >= 0) showQueue({ ...currentQueue, currentIndex: index });
+        onNotice('已撤回不喜欢');
+      };
+      undoRating.current = { run, until: performance.now() + UNDO_MS };
+      onNotice('已减少此类推荐', run, UNDO_MS);
+    }
   }
+
+  const handleKey = useEffectEvent((event: KeyboardEvent) => {
+    const target = event.target;
+    if (!current || event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey
+      || document.querySelector('dialog[open]') || (target instanceof Element &&
+        target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])'))) return;
+    const key = event.key.toLowerCase();
+    if ((key === 'enter' || key === ' ') && target instanceof Element && target.closest('button, a, summary')) return;
+    const actions: Record<string, () => void> = {
+      arrowright: () => rate('like'), l: () => rate('like'),
+      arrowleft: () => rate('dislike'), x: () => rate('dislike'),
+      arrowup: () => step(1), k: () => step(1), arrowdown: () => step(-1), j: () => step(-1),
+      enter: open, ' ': open,
+      z: undoOrBack, backspace: undoOrBack,
+    };
+    function undoOrBack() {
+      const pending = undoRating.current;
+      if (pending && pending.until >= performance.now()) pending.run();
+      else step(-1);
+    }
+    const run = Object.hasOwn(actions, key) ? actions[key] : undefined;
+    if (!run) return;
+    event.preventDefault();
+    if (!event.repeat) run();
+  });
+
+  useEffect(() => {
+    const listener = (event: KeyboardEvent) => handleKey(event);
+    window.addEventListener('keydown', listener);
+    return () => window.removeEventListener('keydown', listener);
+  }, []);
 
   function begin(event: PointerEvent<HTMLElement>) {
     if (!current || event.button !== 0 || !event.isPrimary || animating.current) return;
@@ -462,7 +543,6 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
 
   function open() {
     if (!current || animating.current) return;
-    hideHint();
     onOpen(current.nail, current.image);
   }
 
@@ -499,10 +579,10 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
   const visibleCards = [[-1, previous], [0, current], [1, upcoming]] as const;
 
   return <div ref={feedHome} className="feed-home">
-    <BrowseHeader wishCount={wishes.length} wishPulse={wishPulse} onWish={onWishGallery}>
+    <BrowseHeader wishCount={wishes.length} wishPulse={wishPulse} onWish={onWishGallery} onHome={onHome}>
       <button type="button" className="taste-toggle" aria-label="审美配方"
         aria-description={steps < 6 ? `已评价 ${steps} / 6 张` : preferredColor}
-        disabled={!profile || Boolean(animation)} onClick={() => { hideHint(); setRecipeOpen(true); }}>
+        disabled={!profile || Boolean(animation)} onClick={() => setRecipeOpen(true)}>
         <span className="taste-chip">
           <Sparkles size={15} aria-hidden="true" /><span>{preferredColor || '审美配方'}</span>
           {steps < 6 && <small className="mono" aria-hidden="true">{steps}/6</small>}
@@ -536,12 +616,14 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
             const key = wishKey(card.nail, card.image);
             return <FeedCard key={key} card={card} position={position} vocab={vision?.vocab} rating={ratingFor(feedback, key)}
               stamp={position === 0 ? stamp : undefined} style={cardStyle(position)}
-              dragging={Boolean(drag)} onOpen={open} catalogReady={catalogReady} loadPhoto={firstPhotoReady}
+              dragging={Boolean(drag)} onOpen={open} onRate={rate} catalogReady={catalogReady} loadPhoto={firstPhotoReady}
               onPhotoSettled={position === 0 && !firstPhotoReady ? markFirstPhotoReady : undefined} />;
           })}
           {edgeMessage && <p className="swipe-edge-message">{edgeMessage}</p>}
         </div>
-        {hint && <p className="swipe-hint">↑ 下一张　↓ 上一张　← 不喜欢　→ 喜欢</p>}
+        {hint !== 3 && <p className="swipe-hint">
+          {!(hint & 2) && '↑ 下一张　↓ 上一张'}{hint === 0 && '　'}{!(hint & 1) && '← 不喜欢　→ 喜欢'}
+        </p>}
       </> : <div className="feed-end">
         {!items ? (error
           ? <><h2>加载失败</h2><button type="button" className="button" onClick={onRetry}>重试</button></>
@@ -551,19 +633,21 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
     </main>
 
     <div role="status" className="sr-only">{announcement}</div>
-    {recipeOpen && profile && <Recipe profile={profile} onClose={() => setRecipeOpen(false)} onReset={() => {
+    {recipeOpen && profile && <Recipe profile={profile} vocab={vision?.vocab ?? VISION_VOCAB} onTag={onTag}
+      onClose={() => setRecipeOpen(false)} onReset={() => {
       session.ahead = [];
+      undoRating.current = undefined;
       setPreviewKeys([]);
       onFeedback(emptySwipeFeedback());
       showQueue({ ...queue, exploreBoostSteps: 0 });
       setRecipeOpen(false);
-      setAnnouncement('已重置偏好');
+      onNotice('已重置偏好，想做清单已保留');
     }} onExplore={() => {
       session.ahead = [];
       setPreviewKeys([]);
-      showQueue({ ...queue, exploreBoostSteps: 8 });
+      showQueue({ ...queue, keys: queue.keys.slice(0, queue.currentIndex + 1), exploreBoostSteps: 8 });
       setRecipeOpen(false);
-      setAnnouncement('接下来八张新卡会多探索不同款式');
+      onNotice('已开启探索模式，接下来 8 张将多看不同风格');
     }} />}
   </div>;
 });

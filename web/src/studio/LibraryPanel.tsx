@@ -1,14 +1,16 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Cloud, CloudCheck, CloudUpload, LayoutGrid, List, Pencil, Search, SlidersHorizontal, Trash2 } from 'lucide-react';
-import { dimensions, emptyFilters, emptyTaxonomy, imageId, matchesNail, toggleValue, wishedByStudio, type Catalog, type Nail, type NailImage } from '../data';
+import { dimensions, emptyFilters, emptyTaxonomy, imageId, matchesNail, toggleValue, wishedByStudio, type Catalog, type Filters, type Nail, type NailImage } from '../data';
+import type { VisionIndex } from '../recommend';
 import { CloseButton, Dialog, EmptyArt, Palette, Photo, TagOptions, WishButton } from '../ui';
 import { api, message, type NoteSyncState } from './api';
 
-type Category = 'all' | 'uncategorized' | 'wish' | 'videos';
+type Category = 'all' | 'uncategorized' | 'wish' | 'videos' | 'discard';
 type Action = 'delete' | 'add' | 'remove';
+const PAGE_SIZE = 40;
 
 const categories: Record<Category, string> = {
-  all: '全部', uncategorized: '未分类', wish: '想做', videos: '视频封面',
+  all: '全部', uncategorized: '未分类', wish: '想做', videos: '视频封面', discard: '含废片待清理',
 };
 
 const syncBadges = {
@@ -17,8 +19,8 @@ const syncBadges = {
   unknown: { label: '同步未确认', detail: '暂时无法核对 GitHub 仓库版本', icon: Cloud },
 };
 
-export function LibraryPanel({ nails, catalog, syncStates = {}, onEdit, onChange }: {
-  nails: Nail[]; catalog: Catalog; syncStates?: Record<string, NoteSyncState>;
+export function LibraryPanel({ nails, catalog, syncStates = {}, vision, onEdit, onChange }: {
+  nails: Nail[]; catalog: Catalog; syncStates?: Record<string, NoteSyncState>; vision?: VisionIndex;
   onEdit: (nail: Nail) => void; onChange: () => void;
 }) {
   const [view, setView] = useState<'grid' | 'list'>('grid');
@@ -30,13 +32,41 @@ export function LibraryPanel({ nails, catalog, syncStates = {}, onEdit, onChange
   const [operationTags, setOperationTags] = useState(emptyTaxonomy);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const shown = nails.filter(nail => matchesNail(nail, filter)
+  const [limit, setLimit] = useState(PAGE_SIZE);
+  const more = useRef<HTMLButtonElement>(null);
+  const discardImages = useMemo(() => new Map(nails.map(nail => [nail.id,
+    nail.images.filter(image => vision?.items?.[imageId(image)]?.s === 3),
+  ])), [nails, vision]);
+  const shown = useMemo(() => nails.filter(nail => matchesNail(nail, filter)
     && (category !== 'uncategorized' || dimensions.every(key => !nail.taxonomy[key].length))
     && (category !== 'wish' || nail.images.some(image => wishedByStudio(nail, image)))
-    && (category !== 'videos' || nail.sourceType === 'video_cover'));
-  const allowed = new Set(shown.map(nail => nail.id));
+    && (category !== 'videos' || nail.sourceType === 'video_cover')
+    && (category !== 'discard' || discardImages.get(nail.id)?.length)), [nails, category, filter, discardImages]);
+  const allowed = useMemo(() => new Set(shown.map(nail => nail.id)), [shown]);
+  const selectedIds = useMemo(() => new Set(selected), [selected]);
   const visibleSelected = selected.filter(key => allowed.has(key));
   const hasFilter = dimensions.some(key => filter.taxonomy[key].length);
+  const hasMore = limit < shown.length;
+
+  useEffect(() => {
+    if (!hasMore || !more.current || typeof IntersectionObserver !== 'function') return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) setLimit(current => current + PAGE_SIZE);
+    }, { rootMargin: '180px 0px' });
+    observer.observe(more.current);
+    return () => observer.disconnect();
+  }, [hasMore, limit]);
+
+  function changeCategory(next: Category) {
+    if (next === category) return;
+    setCategory(next);
+    setLimit(PAGE_SIZE);
+  }
+
+  function changeFilter(next: Filters) {
+    setFilter(next);
+    setLimit(PAGE_SIZE);
+  }
 
   function openBatch(action: Action, ids: string[]) {
     setError('');
@@ -74,11 +104,11 @@ export function LibraryPanel({ nails, catalog, syncStates = {}, onEdit, onChange
     <div className="library-filters">
       <div className="pills" aria-label="条目类型">
         {(Object.entries(categories) as [Category, string][]).map(([key, label]) => <button key={key} type="button"
-          className="pill" aria-pressed={category === key} onClick={() => setCategory(key)}>{label}</button>)}
+          className="pill" aria-pressed={category === key} onClick={() => changeCategory(key)}>{label}</button>)}
       </div>
       <div className="library-controls">
         <label className="search-box"><Search size={16} /><input aria-label="搜索灵感库" type="search" placeholder="搜索灵感库"
-          value={filter.q} onChange={event => setFilter({ ...filter, q: event.target.value })} /></label>
+          value={filter.q} onChange={event => changeFilter({ ...filter, q: event.target.value })} /></label>
         <button type="button" className="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
           <SlidersHorizontal size={16} />分类筛选{hasFilter && ' · 已选'}</button>
         <div className="segmented" aria-label="灵感库视图">
@@ -88,8 +118,8 @@ export function LibraryPanel({ nails, catalog, syncStates = {}, onEdit, onChange
       </div>
     </div>
     {expanded && <div className="library-refinements">
-      <TagOptions catalog={catalog} values={filter.taxonomy} onChange={taxonomy => setFilter({ ...filter, taxonomy })} />
-      {hasFilter && <button type="button" className="text-button" onClick={() => setFilter({ ...filter, taxonomy: emptyTaxonomy() })}>清空分类筛选</button>}
+      <TagOptions catalog={catalog} values={filter.taxonomy} onChange={taxonomy => changeFilter({ ...filter, taxonomy })} />
+      {hasFilter && <button type="button" className="text-button" onClick={() => changeFilter({ ...filter, taxonomy: emptyTaxonomy() })}>清空分类筛选</button>}
     </div>}
     <div className="library-toolbar">
       {shown.length > 0 && <label className="checkbox"><input type="checkbox" checked={visibleSelected.length === shown.length}
@@ -102,37 +132,44 @@ export function LibraryPanel({ nails, catalog, syncStates = {}, onEdit, onChange
       </div>}
     </div>
     {error && !batch && <p className="alert danger" role="alert">{error}</p>}
-    {shown.length > 0 ? <div className={`library-items ${view}`}>
-      {shown.map(nail => {
-        const image = (category === 'wish' ? nail.images.find(item => wishedByStudio(nail, item)) : undefined) ?? nail.images[0];
-        const syncState = syncStates[nail.id] ?? 'unknown';
-        const { label, detail, icon: SyncIcon } = syncBadges[syncState];
-        return <article className="library-card" key={nail.id}>
-        <div className="library-image">
-          <Photo key={`${image.src}-${nail.updatedAt}`} image={image} alt={nail.title} />
-          <label className="checkbox item-check"><input type="checkbox" aria-label={`选择 ${nail.title}`} checked={selected.includes(nail.id)}
-            onChange={() => setSelected(toggleValue(selected, nail.id))} /></label>
-        </div>
-        <div className="library-meta"><h3>{nail.title}</h3>
-          <div className="library-details">
-            <p>{nail.sourceType === 'video_cover' ? '视频封面' : `${nail.images.length} 张图片`}
-              {nail.taxonomy.styles.length ? ` · ${nail.taxonomy.styles.join('、')}` : ''}</p>
-            <span className={`sync-status ${syncState}`} title={detail}><SyncIcon size={13} aria-hidden />{label}</span>
-          </div>
-          <Palette colors={nail.palette} />
-        </div>
-        <div className="library-actions">
-          <button type="button" className="icon-button" title="编辑" aria-label={`编辑 ${nail.title}`} onClick={() => onEdit(nail)}><Pencil size={16} /></button>
-          <WishButton wished={wishedByStudio(nail, image)}
-            target={image === nail.images[0] ? '封面' : `第 ${nail.images.indexOf(image) + 1} 张图`} onClick={() => void wish(nail, image)} />
-          <button type="button" className="icon-button dangerous" title="删除" aria-label={`删除 ${nail.title}`}
-            onClick={() => openBatch('delete', [nail.id])}><Trash2 size={16} /></button>
-        </div>
-      </article>;
-      })}
-    </div> : <div className="empty compact"><EmptyArt /><h2>{nails.length ? '当前筛选下没有美甲' : '还没有收录美甲'}</h2>
+    {shown.length > 0 ? <>
+      <div className={`library-items ${view}`}>
+        {shown.slice(0, limit).map(nail => {
+          const flagged = discardImages.get(nail.id) ?? [];
+          const image = (category === 'wish' ? nail.images.find(item => wishedByStudio(nail, item))
+            : category === 'discard' ? flagged[0] : undefined) ?? nail.images[0];
+          const syncState = syncStates[nail.id] ?? 'unknown';
+          const { label, detail, icon: SyncIcon } = syncBadges[syncState];
+          return <article className="library-card" key={nail.id}>
+            <div className="library-image">
+              <Photo key={`${image.src}-${nail.updatedAt}`} image={image} alt={nail.title} />
+              <label className="checkbox item-check"><input type="checkbox" aria-label={`选择 ${nail.title}`} checked={selectedIds.has(nail.id)}
+                onChange={() => setSelected(current => toggleValue(current, nail.id))} /></label>
+            </div>
+            <div className="library-meta"><h3>{nail.title}</h3>
+              <div className="library-details">
+                <p>{nail.sourceType === 'video_cover' ? '视频封面' : `${nail.images.length} 张图片`}
+                  {nail.taxonomy.styles.length ? ` · ${nail.taxonomy.styles.join('、')}` : ''}</p>
+                <span className={`sync-status ${syncState}`} title={detail}><SyncIcon size={13} aria-hidden />{label}</span>
+                {flagged.length > 0 && <span className="studio-vision-warning">{flagged.length} 张待清理</span>}
+              </div>
+              <Palette colors={nail.palette} />
+            </div>
+            <div className="library-actions">
+              <button type="button" className="icon-button" title="编辑" aria-label={`编辑 ${nail.title}`} onClick={() => onEdit(nail)}><Pencil size={16} /></button>
+              <WishButton wished={wishedByStudio(nail, image)}
+                target={image === nail.images[0] ? '封面' : `第 ${nail.images.indexOf(image) + 1} 张图`} onClick={() => void wish(nail, image)} />
+              <button type="button" className="icon-button dangerous" title="删除" aria-label={`删除 ${nail.title}`}
+                onClick={() => openBatch('delete', [nail.id])}><Trash2 size={16} /></button>
+            </div>
+          </article>;
+        })}
+      </div>
+      {hasMore && <button ref={more} type="button" className="button library-more"
+        onClick={() => setLimit(current => current + PAGE_SIZE)}>加载更多</button>}
+    </> : <div className="empty compact"><EmptyArt /><h2>{category === 'discard' && !vision ? '暂无视觉标注' : nails.length ? '当前筛选下没有美甲' : '还没有收录美甲'}</h2>
       {nails.length > 0 && <button className="button" type="button"
-        onClick={() => { setCategory('all'); setFilter(emptyFilters()); }}>清空筛选</button>}
+        onClick={() => { changeCategory('all'); changeFilter(emptyFilters()); }}>清空筛选</button>}
     </div>}
     {batch && <Dialog title={batch.action === 'delete' ? '确认删除' : '批量分类'} className="batch-dialog studio-dialog"
       onClose={() => { if (!busy) { setBatch(undefined); setError(''); } }}>

@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""Check a production Vite build in a fresh mobile Chromium context."""
+import argparse
+from urllib.parse import parse_qs, urljoin, urlsplit
+
+from playwright.sync_api import expect, sync_playwright
+
+
+def check_pwa(base):
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        context = browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True)
+        page = context.new_page()
+        errors = []
+        requests = []
+        responses = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.on("request", lambda request: requests.append(request.url))
+        page.on("response", lambda response: responses.append((response.url, response.from_service_worker, response.status)))
+
+        page.goto(base)
+        expect(page.get_by_role("main", name="随心选")).to_have_attribute("data-catalog-ready", "true")
+        page.wait_for_function("() => Boolean(navigator.serviceWorker.controller)")
+        card = page.locator('.swipe-card[data-position="0"]')
+        photo = card.get_attribute("data-photo")
+        image_url = card.locator(".swipe-picture img").evaluate("image => image.src")
+
+        meta_response = context.request.get(urljoin(base, "data/meta.json"))
+        meta = meta_response.json()
+        revision = meta["revision"]
+        assert revision and "updatedAt" in meta and len(meta_response.body()) < 100
+        index_path = f"data/nails-index.json?v={revision}"
+        index = context.request.get(urljoin(base, index_path)).json()["items"]
+        assert index and all(not {"sourceUrl", "noteText", "authorName"} & entry.keys() for entry in index)
+        for name in ("nails-index", "taxonomy", "vision"):
+            assert urljoin(base, f"data/{name}.json?v={revision}") in requests, requests
+        assert not any("/data/nails.json" in url or "/data/notes-detail/" in url for url in requests), requests
+
+        card.locator(".swipe-like").click()
+        wish_key = page.wait_for_function("""photo => JSON.parse(localStorage.getItem('yike-photo-wishes-v2') || '[]')
+            .map(JSON.parse).find(([, image]) => image === photo)""", arg=photo).json_value()
+        note_id, _ = wish_key
+        page.wait_for_function("url => caches.open('yike-wishlist-media').then(cache => cache.match(url).then(Boolean))",
+                               arg=image_url)
+        shard_url = page.wait_for_function("""revision => caches.open('yike-browse-data').then(cache =>
+            cache.keys().then(keys => keys.find(request => request.url.includes(`/notes-detail/${revision}/`))?.url))""",
+                                          arg=revision).json_value()
+        note = context.request.get(shard_url).json()[note_id]
+        assert note["sourceUrl"].startswith("https://") and {"noteText", "authorName"}.issubset(note)
+
+        page.get_by_role("button", name="想做", exact=True).click()
+        wish = page.locator(".masonry-item").filter(has=page.locator('.card-heart[aria-pressed="true"]'))
+        expect(wish).to_have_attribute("data-photo", photo)
+        assert parse_qs(urlsplit(page.url).query).get("wish") == ["1"]
+
+        context.set_offline(True)
+        switch = len(responses)
+        page.reload(wait_until="domcontentloaded")
+        expect(wish).to_have_attribute("data-photo", photo)
+        assert wish.locator(".card-visual img").evaluate("image => image.decode().then(() => image.naturalWidth)") > 0
+        wish.locator(".card-open").click()
+        detail = page.locator("dialog.detail-dialog")
+        expect(detail).to_be_visible()
+        selected = detail.locator('.zoom-frame[aria-hidden="false"] img')
+        assert selected.evaluate("image => image.decode().then(() => image.naturalWidth)") > 0
+        expect(detail.get_by_role("link", name="查看小红书原帖")).to_have_attribute("href", note["sourceUrl"])
+        assert (image_url, True, 200) in responses[switch:], responses[switch:]
+
+        context.set_offline(False)
+        detail.get_by_role("button", name="关闭", exact=True).click()
+        wish.locator(".card-heart").click()
+        expect(wish).to_have_count(0)
+        page.wait_for_function("url => caches.open('yike-wishlist-media').then(cache => cache.match(url).then(hit => !hit))",
+                               arg=image_url)
+
+        page.goto(urljoin(base, "?mode=gallery&nail=deleted-invalid-id&photo=removed"))
+        expect(page.get_by_text("该款式可能已下架或被移除")).to_be_visible()
+        assert not {"nail", "photo"} & parse_qs(urlsplit(page.url).query).keys()
+        expect(detail).to_have_count(0)
+        assert not errors, errors
+        browser.close()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("url", help="Base URL of a running production preview")
+    args = parser.parse_args()
+    check_pwa(args.url.rstrip("/") + "/")
+    print("Production preview passed versioned data, offline wishlist and detail, cache cleanup, and invalid deep links.")

@@ -1,4 +1,4 @@
-import { getStored, imageId, wishKey, type Nail, type NailImage } from './data';
+import { getStored, imageId, wishedByStudio, wishKey, type Nail, type NailImage } from './data';
 import {
   emptyTasteProfile, initTasteEngine, pickNextCluster, recordRating, undoSwipe,
   type ClusterCard, type RatedAction, type TasteProfileState, type VisionIndex,
@@ -61,11 +61,11 @@ export function packSwipeBatch(cards: ClusterCard[], vision?: VisionIndex): Swip
   for (const { nail, image, vision: label } of cards) {
     let note = notes.get(nail.id);
     if (!note) {
-      note = { ...nail, noteText: '', authorName: '', sourceUrl: '', images: [] };
+      note = { ...nail, noteText: '', authorName: '', sourceUrl: '', wishlisted: false, images: [] };
       notes.set(nail.id, note);
     }
     const id = imageId(image);
-    if (!note.images.some(photo => imageId(photo) === id)) note.images.push(image);
+    if (!note.images.some(photo => imageId(photo) === id)) note.images.push({ ...image, wishlisted: wishedByStudio(nail, image) || undefined });
     if (label) labels[id] = label;
   }
   return { items: [...notes.values()], vision: vision && { ...vision, items: labels } };
