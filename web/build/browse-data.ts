@@ -1,16 +1,21 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Plugin } from 'vite';
+import { normalizePath, type Plugin } from 'vite';
 import { noteDetailsData, type Library, type NoteDetails } from '../src/data';
+import { catalogRevision } from './catalog-revision';
 
 export function browseData(): Plugin {
   let publicDir: string;
+  let configRoot: string;
   return {
     name: 'yike-browse-data',
     apply: 'build',
     enforce: 'post',
-    configResolved: config => { publicDir = config.publicDir; },
+    configResolved: config => {
+      publicDir = config.publicDir;
+      configRoot = `${normalizePath(join(config.root, 'src'))}/`;
+    },
     generateBundle(_options, bundle) {
       const publicData = (name: string) => readFileSync(join(publicDir, 'data', `${name}.json`), 'utf8');
       const libraryText = publicData('nails');
@@ -21,7 +26,7 @@ export function browseData(): Plugin {
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
       }
-      const revision = createHash('sha256').update(libraryText).update(catalogText).update(visionText).digest('hex').slice(0, 16);
+      const revision = catalogRevision(libraryText, catalogText, visionText);
       const library = JSON.parse(libraryText) as Library;
       const notes = new Map<string, Record<string, NoteDetails>>();
       const search: Record<string, string> = Object.create(null);
@@ -37,15 +42,39 @@ export function browseData(): Plugin {
       const emitJson = (name: string, data: unknown) => this.emitFile({
         type: 'asset', fileName: `data/${name}.json`, source: JSON.stringify(data),
       });
-      emitJson('nails-index', { ...library, items });
+      emitJson('nails-index', { ...library, revision, items });
       emitJson('nails-search', search);
       emitJson('meta', { revision, updatedAt: library.updatedAt });
       for (const [path, shard] of notes) emitJson(path, shard);
-      const files = ['./', ...Object.keys(bundle).filter(file => /\.(?:css|js)$/.test(file)).map(file => `./${file}`)];
+      const chunks = Object.values(bundle).filter(item => item.type === 'chunk');
+      type Chunk = typeof chunks[number];
+      function assets(roots: Chunk[]) {
+        const seen = new Set<string>();
+        const ordered = new Set<string>();
+        function visit(chunk: Chunk) {
+          if (seen.has(chunk.fileName)) return;
+          seen.add(chunk.fileName);
+          ordered.add(`./${chunk.fileName}`);
+          for (const css of chunk.viteMetadata?.importedCss ?? []) ordered.add(`./${css}`);
+          for (const dependency of chunk.imports) {
+            const asset = bundle[dependency];
+            if (asset?.type === 'chunk') visit(asset);
+          }
+        }
+        roots.forEach(visit);
+        return [...ordered].sort();
+      }
+      const entries = chunks.filter(chunk => chunk.isEntry);
+      const files = assets(entries);
+      const optional = assets(chunks.filter(chunk => chunk.isDynamicEntry && chunk.facadeModuleId?.startsWith(configRoot)))
+        .filter(file => !files.includes(file));
+      const scripts = entries.map(chunk => `./${chunk.fileName}`).sort();
       const worker = readFileSync(new URL('./service-worker.js', import.meta.url), 'utf8');
-      const shell = createHash('sha256').update(revision).update(JSON.stringify(files)).update(worker).digest('hex').slice(0, 16);
+      const shell = createHash('sha256').update(revision).update(JSON.stringify([scripts, files, optional])).update(worker).digest('hex').slice(0, 16);
       this.emitFile({ type: 'asset', fileName: 'sw.js', source: worker
         .replace('__SHELL_REVISION__', shell)
+        .replace('__SHELL_SCRIPTS__', JSON.stringify(scripts))
+        .replace('__OPTIONAL_FILES__', JSON.stringify(optional))
         .replace('__SHELL_FILES__', JSON.stringify(files)) });
     },
   };

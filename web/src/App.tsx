@@ -1,10 +1,11 @@
-import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { lazy, startTransition, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import {
-  emptyFilters, filtersFromUrl, getStored, imageId, noteDetailsData, readData, readOptionalData, setStored,
+  emptyFilters, filtersFromUrl, getStored, imageId, noteDetailsData, readData, setStored,
   toggleValue, updateUrl, wishedByStudio, wishKey, writeFilters,
-  type Catalog, type DataMeta, type Filters, type Library, type Nail, type NailImage, type NoteDetails,
+  type Catalog, type Filters, type Library, type Nail, type NailImage, type NoteDetails,
 } from './data';
+import { requestBrowseCatalog, type BrowseCatalog } from './browseCatalog';
 import { Detail, type DetailPanel, type DetailTag } from './Detail';
 import { Feed, type FeedSession, type FeedStart } from './Feed';
 import { Gallery, newGalleryOrder, type GalleryHandle, type GalleryListState } from './Gallery';
@@ -13,15 +14,17 @@ import {
   emptySwipeFeedback, initializeSwipe, readSwipeFeedback, releaseSwipeWish,
   SWIPE_ENTRY_KEY, SWIPE_FEEDBACK_KEY, SWIPE_QUEUE_KEY, toggleSwipeRating, type SwipeFeedback,
 } from './swipe';
-import { ModeDock } from './ui';
+import { ModeDock, ToolBoundary, ToolLoading } from './ui';
 import { syncOfflineWishes } from './offline';
-import { Journal, type JournalView } from './Journal';
-import { exportJournal, JOURNAL_CHANGE, newJournalRecord, readJournal, replaceJournal, saveJournalRecord, type JournalRecord, type JournalTransfer } from './journalStore';
+import type { JournalView } from './Journal';
+import { JOURNAL_CHANGE, newJournalRecord, readJournal, replaceJournal, saveJournalRecord, type JournalRecord } from './journalStore';
+import type { JournalTransfer } from './journalTransfer';
 import { WISH_PRIORITY_EVENT, WISH_PRIORITY_KEY, type WishDecisionPanel } from './WishDecisions';
 
 const WISH_KEY = 'yike-photo-wishes-v2';
 const LEGACY_WISH_KEY = 'yike-wishes-v1';
 const MOBILE_LAYOUT = '(max-width: 767px)';
+const Journal = lazy(() => import('./Journal').then(module => ({ default: module.Journal })));
 
 interface Notice { message: string; undo?: () => void; duration?: number }
 
@@ -105,6 +108,7 @@ export function App({ loadHeadingFont }: { loadHeadingFont: () => void }) {
   const [swipeEntry] = useState(() => window.__yikeSwipeEntry);
   const [entryBatch, setEntryBatch] = useState(swipeEntry?.batch);
   const [data, setData] = useState<{ library: Library; catalog: Catalog; revision?: string }>();
+  const dataReady = Boolean(data);
   const [vision, setVision] = useState<VisionIndex>();
   const [wishes, setWishes] = useState(() => storedWishes(WISH_KEY));
   const [feedback, setFeedback] = useState(readSwipeFeedback);
@@ -134,9 +138,24 @@ export function App({ loadHeadingFont }: { loadHeadingFont: () => void }) {
   const announce = useCallback((message: string, undo?: () => void, duration?: number) => {
     setNotice({ message, undo, duration });
   }, []);
-  const photoIndex = useMemo(() => new Map(data?.library.items.flatMap(nail => (
-    nail.images.map(image => [wishKey(nail, image), { nail, image }] as const)
-  )) ?? []), [data]);
+  const journalOpen = Boolean(route.journal && !route.nailId);
+  const photoIndex = useMemo(() => {
+    const photos = new Map<string, { nail: Nail; image: NailImage }>();
+    if (!data || (!wishes.length && !journalOpen)) return photos;
+    const byId = new Map(data.library.items.map(nail => [nail.id, nail]));
+    const needed = new Set(wishes);
+    if (journalOpen) for (const record of journal ?? []) needed.add(record.key);
+    for (const key of needed) {
+      try {
+        const pair: unknown = JSON.parse(key);
+        if (!Array.isArray(pair) || pair.length !== 2) continue;
+        const nail = byId.get(pair[0]);
+        const image = nail?.images.find(photo => imageId(photo) === pair[1]);
+        if (nail && image) photos.set(key, { nail, image });
+      } catch { /* An invalid local favorite has no matching photo. */ }
+    }
+    return photos;
+  }, [data, journal, journalOpen, wishes]);
 
   const detailBase = useMemo(() => {
     if (!route.nailId) return;
@@ -153,14 +172,21 @@ export function App({ loadHeadingFont }: { loadHeadingFont: () => void }) {
   const detailImage = detailNail?.images.find(image => imageId(image) === route.photoId) ?? detailNail?.images[0];
 
   useEffect(() => {
+    if (!dataReady) return;
     let active = true;
     const refresh = () => { void readJournal().then(items => { if (active) setJournal(items); })
       .catch(() => { if (active) setJournal(current => current ?? []); }); };
     const storage = (event: StorageEvent) => { if (event.key === JOURNAL_CHANGE) refresh(); };
-    refresh();
+    const idle = window.requestIdleCallback?.(refresh, { timeout: 500 });
+    const timer = idle === undefined ? window.setTimeout(refresh, 0) : undefined;
     window.addEventListener('storage', storage);
-    return () => { active = false; window.removeEventListener('storage', storage); };
-  }, []);
+    return () => {
+      active = false;
+      if (idle !== undefined) window.cancelIdleCallback(idle);
+      window.clearTimeout(timer);
+      window.removeEventListener('storage', storage);
+    };
+  }, [dataReady]);
 
   useEffect(() => {
     if (!detailPath || !revision || detailNotes) return;
@@ -249,31 +275,34 @@ export function App({ loadHeadingFont }: { loadHeadingFont: () => void }) {
     let catalog: Catalog | undefined;
     let loading = false;
     let started = false;
+    let fontIdle: number | undefined;
+    let fontTimer: number | undefined;
     const priority = swipeEntry?.batch || swipeEntry?.pending ? 'low' : undefined;
+    function applyCatalog({ library, catalog: nextCatalog, revision, vision: index }: BrowseCatalog) {
+      if (signal.aborted) return;
+      const firstLoad = !catalog;
+      catalog = nextCatalog;
+      if (firstLoad) {
+        fontIdle = window.requestIdleCallback?.(loadHeadingFont, { timeout: 800 });
+        if (fontIdle === undefined) fontTimer = window.setTimeout(loadHeadingFont, 0);
+      }
+      startTransition(() => {
+        if (firstLoad) setWishes(wishState.current = migrateWishes(library.items));
+        if (firstLoad || index) setVision(index);
+        setData(current => current && current.library.updatedAt === library.updatedAt && current.revision === revision
+          ? current : { library, catalog: nextCatalog, revision });
+        setError(false);
+      });
+    }
     async function refresh() {
       if (loading || signal.aborted) return;
       loading = true;
       try {
-        const meta = import.meta.env.PROD && !__STUDIO__ ? await readOptionalData<DataMeta>('meta', signal, priority) : undefined;
-        const revision = meta?.revision;
-        const [library, nextCatalog, index] = await Promise.all([
-          revision ? readData<Library>('nails-index', signal, priority, revision)
-            : readData<Library>('nails', signal, priority),
-          catalog ?? readData<Catalog>('taxonomy', signal, priority, revision),
-          !catalog || __STUDIO__ ? readOptionalData<VisionIndex>('vision', signal, priority, revision).catch(() => undefined) : undefined,
-        ]);
-        if (signal.aborted) return;
-        const firstLoad = !catalog;
-        catalog = nextCatalog;
-        startTransition(() => {
-          if (firstLoad) {
-            setWishes(wishState.current = migrateWishes(library.items));
-          }
-          if (firstLoad || index) setVision(index);
-          setData(current => current && current.library.updatedAt === library.updatedAt && current.revision === revision
-            ? current : { library, catalog: nextCatalog, revision });
-          setError(false);
-        });
+        const { initial, updated } = requestBrowseCatalog({ signal, priority,
+          bakedRevision: swipeEntry?.catalogRevision, existingCatalog: catalog });
+        applyCatalog(await initial);
+        const latest = await updated;
+        if (latest) applyCatalog(latest);
       } catch {
         if (!signal.aborted && !catalog) setError(true);
       } finally {
@@ -283,7 +312,6 @@ export function App({ loadHeadingFont }: { loadHeadingFont: () => void }) {
     const start = () => {
       if (started || signal.aborted) return;
       started = true;
-      loadHeadingFont();
       void refresh();
     };
     loadCatalog.current = start;
@@ -295,6 +323,8 @@ export function App({ loadHeadingFont }: { loadHeadingFont: () => void }) {
     }, 5000) : undefined;
     return () => {
       request.abort();
+      if (fontIdle !== undefined) window.cancelIdleCallback(fontIdle);
+      window.clearTimeout(fontTimer);
       window.clearTimeout(deadline);
       window.clearInterval(timer);
       loadCatalog.current = undefined;
@@ -524,6 +554,7 @@ export function App({ loadHeadingFont }: { loadHeadingFont: () => void }) {
   }
 
   async function makeBackup() {
+    const { exportJournal } = await import('./journalTransfer');
     let saved = latestFeedback();
     if (!saved && data) {
       const { items } = data.library;
@@ -563,7 +594,6 @@ export function App({ loadHeadingFont }: { loadHeadingFont: () => void }) {
     return () => window.removeEventListener('online', sync);
   }, [data, journal, wished]);
   const playing = route.baseView === 'feed';
-  const journalOpen = Boolean(route.journal && !route.nailId);
   const toast = <div className="toast-region gallery-toast" data-in-browse={!route.nailId && !journalOpen || undefined} role="status">{notice && <div className="toast">
     {notice.message}{notice.undo && <button type="button" className="toast-action" onClick={() => {
       setNotice(undefined);
@@ -611,9 +641,13 @@ export function App({ loadHeadingFont }: { loadHeadingFont: () => void }) {
         updateUrl(params => params.set('photo', imageId(image)), true);
         switchView('feed', { start: { nailId: detailNail.id, imageId: imageId(image), token: Date.now(), similar: true } });
       }} />}
-    {route.journal && journalOpen && <Journal panel={route.journal} records={journal ?? []} photos={photoIndex}
-      notice={toast} onOpen={openDetail} onClose={closeLayer} onSave={saveRecord} onExport={makeBackup} onImport={restoreBackup}
-      onEdit={record => openLayer({ journal: { view: 'record', id: record.id } })} />}
+    {route.journal && journalOpen && <ToolBoundary onClose={closeLayer}>
+      <Suspense fallback={<ToolLoading onClose={closeLayer} />}>
+        <Journal panel={route.journal} records={journal ?? []} photos={photoIndex}
+          notice={toast} onOpen={openDetail} onClose={closeLayer} onSave={saveRecord} onExport={makeBackup} onImport={restoreBackup}
+          onEdit={record => openLayer({ journal: { view: 'record', id: record.id } })} />
+      </Suspense>
+    </ToolBoundary>}
     <div className={`mode-dock-scrim${playing ? ' is-feed' : ''}`} aria-hidden="true" />
     <ModeDock playing={playing} wishActive={route.filters.wish} onChange={nextPlaying => switchView(nextPlaying ? 'feed' : 'gallery', { wish: false })}
       onShuffle={() => {

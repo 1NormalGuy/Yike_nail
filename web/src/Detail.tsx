@@ -1,15 +1,19 @@
-import { useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Grid2X2, Maximize2, Minimize2, Play, Share2, Sparkles, SquarePen } from 'lucide-react';
 import { dimensions, imageId, wishKey, type Dimension, type Nail, type NailImage } from './data';
-import { DesignDrawer, NailArtistCard, NailTryOn, type DetailPanel } from './DetailFeatures';
+import type { DetailPanel } from './DetailFeatures';
 import { useDetailZoom } from './detailZoom';
 import { colorSwatches, photoPalette, readPhotoVision } from './photoVision';
 import { buildClusterCandidates, type VisionIndex } from './recommend';
-import { Arrow, CloseButton, Dialog, Palette, Photo, SourceLink, Thumbnails, WishButton } from './ui';
+import { Arrow, CloseButton, Dialog, Palette, Photo, SourceLink, Thumbnails, ToolBoundary, ToolLoading, WishButton } from './ui';
 import './detail.css';
 
 export type DetailTag = { label: string; dimension?: Dimension | 'colors' };
 export type { DetailPanel } from './DetailFeatures';
+
+const DesignDrawer = lazy(() => import('./DetailFeatures').then(module => ({ default: module.DesignDrawer })));
+const NailArtistCard = lazy(() => import('./DetailFeatures').then(module => ({ default: module.NailArtistCard })));
+const NailTryOn = lazy(() => import('./DetailFeatures').then(module => ({ default: module.NailTryOn })));
 
 function NotePreview({ text }: { text: string }) {
   const id = useId();
@@ -300,10 +304,14 @@ export function Detail({ nail, startImage, vision, loadingAlbum, onRetryAlbum, l
       </footer>
     </article>
   </Dialog>
-    {activePanel === 'designs' && <DesignDrawer nail={nail} cards={designs} current={image} loading={loadingAlbum}
-      onClose={() => onPanelChange()} onChoose={showDesign} isWished={isWished} onWish={onWish} notice={notice} />}
-    {activePanel === 'artist' && <NailArtistCard key={wishKey(nail, image)} nail={nail} image={image} visual={labels} palette={palette}
-      onClose={() => onPanelChange()} />}
-    {activePanel === 'try-on' && <NailTryOn color={polish} catEye={catEye} onClose={() => onPanelChange()} />}
+    {activePanel && <ToolBoundary key={activePanel} onClose={() => onPanelChange()}>
+      <Suspense fallback={<ToolLoading onClose={() => onPanelChange()} />}>
+        {activePanel === 'designs' && <DesignDrawer nail={nail} cards={designs} current={image} loading={loadingAlbum}
+          onClose={() => onPanelChange()} onChoose={showDesign} isWished={isWished} onWish={onWish} notice={notice} />}
+        {activePanel === 'artist' && <NailArtistCard key={wishKey(nail, image)} nail={nail} image={image} visual={labels} palette={palette}
+          onClose={() => onPanelChange()} />}
+        {activePanel === 'try-on' && <NailTryOn color={polish} catEye={catEye} onClose={() => onPanelChange()} />}
+      </Suspense>
+    </ToolBoundary>}
   </>;
 }

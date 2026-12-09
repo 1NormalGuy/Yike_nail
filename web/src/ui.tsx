@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { Component, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { ArrowUp, Check, ChevronLeft, ChevronRight, ExternalLink, Heart, ImageOff, LayoutGrid, PanelsTopLeft, RotateCw, Sparkles, X } from 'lucide-react';
 import { asset, dimensions, photoAsset, toggleValue, type Catalog, type Dimension, type NailImage, type Taxonomy } from './data';
 
@@ -288,6 +288,28 @@ export function Dialog({ title, onClose, onEdgeBack, onEnterEnd, top, className 
 
 export function CloseButton({ onClose }: { onClose: () => void }) {
   return <button type="button" className="icon-button close-button" aria-label="关闭" onClick={onClose}><X size={21} /></button>;
+}
+
+export function ToolLoading({ onClose, failed = false, inline = false }: {
+  onClose: () => void; failed?: boolean; inline?: boolean;
+}) {
+  const message = <p role={failed ? 'alert' : 'status'}>{failed ? '工具暂时无法打开，恢复网络后可刷新重试。' : '正在打开…'}</p>;
+  return inline ? message : <Dialog title={failed ? '工具暂时无法打开' : '正在打开工具'}
+    onClose={onClose} onEdgeBack={onClose} className="tool-loading">
+    <CloseButton onClose={onClose} />{message}
+  </Dialog>;
+}
+
+export class ToolBoundary extends Component<{ onClose: () => void; children: ReactNode; inline?: boolean }, { failed: boolean }> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  render() {
+    return this.state.failed ? <ToolLoading onClose={this.props.onClose} inline={this.props.inline} failed /> : this.props.children;
+  }
 }
 
 export function EmptyArt() {

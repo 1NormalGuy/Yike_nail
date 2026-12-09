@@ -412,6 +412,8 @@ button.pill:hover { border-color: var(--border-mist); color: var(--ink-primary);
 .detail-note-preview[data-expanded="false"] { max-height: 5.1em; overflow: hidden; }
 .detail-image-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .detail-image-tools .text-button { margin-inline-start: auto; font-size: 13px; }
+.tool-loading { width: min(360px, calc(100% - 32px)); }
+.tool-loading .dialog-inner { padding: 24px 64px 24px 20px; }
 .toast-region { position: fixed; z-index: 70; inset: auto 16px max(24px, env(safe-area-inset-bottom)); display: flex; justify-content: center; pointer-events: none; }
 .gallery-toast[data-in-browse] { top: calc(env(safe-area-inset-top) + 56px); bottom: auto; transition: opacity 100ms ease-out; }
 @media (min-width: 768px) { .gallery-toast[data-in-browse] { top: 68px; } }
@@ -442,9 +444,6 @@ body:has(.feed-home[data-interacting]) .gallery-toast[data-in-browse] :is(.toast
   position: fixed; inset: 0; display: grid; grid-template-rows: auto minmax(0, 1fr);
   padding-bottom: var(--mode-dock-space); overflow: clip;
   background-color: var(--bg-canvas);
-  background-color: color-mix(in oklab, var(--bg-canvas) 91%, var(--feed-photo-color, #ead7ca));
-  background-image: radial-gradient(ellipse at 50% 70%, transparent 25%, var(--bg-canvas) 89%);
-  transition: background-color 420ms ease-out;
 }
 .taste-toggle {
   display: inline-flex; align-items: center; min-height: 44px; max-width: 100%;

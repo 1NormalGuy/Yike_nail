@@ -678,23 +678,9 @@ def wish_decisions(browser, url, errors):
     expect(first).to_have_attribute("data-photo", winner)
     expect(first).to_have_attribute("data-wish-priority", "true")
 
-    page.get_by_role("button", name="拼配卡", exact=True).click()
-    mix = page.get_by_role("dialog", name="拼配卡")
-    choices = mix.get_by_role("group", name="想做款式").get_by_role("button")
-    save = mix.get_by_role("button", name="保存拼配卡")
-    expect(save).to_be_disabled()
-    choices.nth(0).click()
-    choices.nth(1).click()
-    mix.get_by_role("button", name="主色与跳色").click()
-    expect(mix.get_by_text("跳色款", exact=True)).to_be_visible()
     page.set_viewport_size({"width": 320, "height": 568})
-    expect(save).to_be_in_viewport()
-    with page.expect_download() as download:
-        save.click()
-    picture = Path(download.value.path()).read_bytes()
-    assert picture.startswith(b"\x89PNG\r\n\x1a\n") and len(picture) > 10_000
-    page.go_back()
-    expect(mix).to_have_count(0)
+    expect(compare_entry).to_be_in_viewport()
+    expect(page.get_by_role("button", name="拼配卡", exact=True)).to_have_count(0)
     expect(first).to_have_attribute("data-photo", winner)
     context.close()
 

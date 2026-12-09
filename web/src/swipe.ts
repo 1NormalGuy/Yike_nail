@@ -45,6 +45,7 @@ export interface SwipeEntryBatch extends SwipeBatch {
 export interface SwipeEntry {
   revision: string;
   updatedAt: string | null;
+  catalogRevision?: string;
   batch?: SwipeEntryBatch;
   pending?: Promise<SwipeEntryBatch | undefined>;
 }

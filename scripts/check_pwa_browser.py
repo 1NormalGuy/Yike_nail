@@ -42,9 +42,11 @@ def check_pwa(base):
             const fetchOriginal = window.fetch.bind(window);
             const holdCatalog = new Promise(resolve => { window.releaseCatalog = resolve; });
             window.catalogRequests = new Set();
+            const holdMeta = new Promise(resolve => { window.releaseMeta = resolve; });
             window.fetch = (input, options) => {
                 const path = new URL(input instanceof Request ? input.url : input, location.href).pathname;
                 const response = fetchOriginal(input, options);
+                if (path.endsWith('/data/meta.json')) return response.then(result => holdMeta.then(() => result));
                 if (!/\\/data\\/(nails-index|taxonomy|vision)\\.json$/.test(path)) return response;
                 window.catalogRequests.add(path);
                 return response.then(result => holdCatalog.then(() => result));
@@ -57,6 +59,7 @@ def check_pwa(base):
         page.wait_for_function("() => Boolean(navigator.serviceWorker.controller)")
         page.evaluate("window.releaseCatalog()")
         expect(page.get_by_role("main", name="随心选")).to_have_attribute("data-catalog-ready", "true")
+        page.evaluate("window.releaseMeta()")
         card = page.locator('.swipe-card[data-position="0"]')
         photo = card.get_attribute("data-photo")
         image_url = card.locator(".swipe-picture img").evaluate("image => image.src")

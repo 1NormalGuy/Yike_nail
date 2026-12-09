@@ -1,0 +1,21 @@
+.taste-persona {
+  margin-block: 16px 8px; padding: 16px; border: 1px solid rgb(173 75 84 / 15%); border-radius: var(--radius-md);
+  background: linear-gradient(145deg, var(--bg-surface), var(--bg-almond)); box-shadow: var(--shadow);
+}
+.taste-persona h3 { font: 600 20px/1.45 var(--serif); text-wrap: balance; }
+.taste-persona p { color: var(--ink-secondary); font-size: 13px; }
+.taste-persona h3 + p { margin-top: 6px; }
+.taste-persona-colors, .taste-persona-picks ul { list-style: none; padding: 0; }
+.taste-persona-palette-label { margin: 10px 0 6px; font-size: 12px; font-weight: 600; }
+.taste-persona-colors { display: flex; flex-wrap: wrap; gap: 8px 14px; margin: 0; }
+.taste-persona-colors li { display: grid; justify-items: center; gap: 4px; font-size: 11px; }
+.taste-persona-colors .swatch { width: 20px; height: 29px; }
+.taste-persona-picks { margin-top: 13px; }
+.taste-persona-picks h4 { margin: 0 0 8px; font-size: 12px; font-weight: 600; }
+.taste-persona-picks ul { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 0; }
+.taste-persona-pick { display: grid; gap: 4px; width: 100%; min-width: 0; text-align: start; }
+.taste-persona-pick .photo { aspect-ratio: 4 / 3; border-radius: var(--radius-sm); }
+.taste-persona-pick .photo img { object-fit: contain; }
+.taste-persona-pick > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+.taste-persona-save { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; margin-top: 4px; }
+.taste-persona-save .text-button, .taste-persona-save > p { font-size: 12px; }

@@ -2,10 +2,35 @@ const shell = 'yike-shell-__SHELL_REVISION__';
 const data = 'yike-browse-data';
 const wishlist = 'yike-wishlist-media';
 const files = __SHELL_FILES__;
+const scripts = __SHELL_SCRIPTS__;
+const optional = __OPTIONAL_FILES__;
 const scope = new URL(self.registration.scope);
 
+async function installShell() {
+  const url = new URL(scope);
+  url.searchParams.set('shell', shell);
+  const cache = await caches.open(shell);
+  const [response] = await Promise.all([fetch(url, { cache: 'reload' }), cache.addAll(files)]);
+  if (!response.ok) throw new Error('Cannot download the latest shell');
+  const markup = await response.clone().text();
+  if (!scripts.every(script => markup.includes(`src="${script}"`))) throw new Error('Shell and assets are from different releases');
+  await cache.put(scope.href, response);
+  await self.skipWaiting();
+}
+
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(shell).then(cache => cache.addAll(files)).then(() => self.skipWaiting()));
+  event.waitUntil(installShell());
+});
+
+self.addEventListener('message', event => {
+  if (event.data !== 'warm-tools') return;
+  event.waitUntil(caches.open(shell).then(async cache => {
+    for (const file of optional) {
+      try {
+        if (!await cache.match(file, { ignoreVary: true })) await cache.add(new Request(new URL(file, scope), { priority: 'low' }));
+      } catch { /* An offline tool can be cached on the next online visit. */ }
+    }
+  }));
 });
 
 self.addEventListener('activate', event => {

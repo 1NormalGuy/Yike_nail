@@ -1,0 +1,47 @@
+.wish-tool-dialog { width: min(692px, calc(100% - 24px)); max-width: none; }
+.wish-tool-dialog .dialog-inner {
+  display: grid;
+  gap: 12px;
+  max-height: calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-radius: 28px;
+  padding: 14px;
+}
+.wish-dialog-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.wish-dialog-heading .close-button { position: static; }
+.wish-dialog-meta { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 13px; color: var(--ink-secondary); }
+.wish-dialog-meta .mono, .wish-zoom-control output { flex-shrink: 0; font-variant-numeric: tabular-nums; }
+.wish-comparison { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.wish-comparison-choice { display: grid; min-width: 0; gap: 6px; }
+.wish-comparison-choice .button { min-height: 44px; padding-inline: 6px; white-space: nowrap; font-size: 13px; }
+.wish-comparison-frame {
+  height: clamp(150px, 46dvh, 420px);
+  overflow: hidden;
+  border-radius: 14px;
+  background: var(--bg-almond);
+}
+.wish-comparison-frame[data-zoomed] { touch-action: none; cursor: grab; }
+.wish-comparison-frame[data-zoomed]:active { cursor: grabbing; }
+.wish-comparison-frame .photo {
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto;
+  transform: scale(var(--zoom, 1));
+  transform-origin: var(--zoom-x, 50%) var(--zoom-y, 50%);
+  user-select: none;
+}
+.wish-comparison-frame img { -webkit-user-drag: none; }
+.wish-tool-dialog .photo { background: var(--bg-almond); }
+.wish-tool-dialog .photo img { object-fit: contain; }
+.wish-zoom-control { display: flex; align-items: center; gap: 10px; min-height: 44px; color: var(--ink-secondary); font-size: 13px; }
+.wish-zoom-control input { flex: 1; min-width: 60px; min-height: 44px; accent-color: var(--accent-rose); }
+.wish-zoom-control output { min-width: 48px; text-align: end; }
+.wish-comparison-result { display: grid; justify-items: center; text-align: center; gap: 10px; }
+.wish-comparison-result .photo { width: min(100%, 346px); height: min(44dvh, 400px); border-radius: 14px; }
+.wish-comparison-result h3 { font-weight: 600; text-wrap: balance; overflow-wrap: anywhere; }
+
+@media (max-width: 359px) {
+  .wish-comparison-frame { height: clamp(140px, 40dvh, 235px); }
+  .wish-tool-dialog .dialog-inner { padding: 12px; border-radius: 26px; }
+}

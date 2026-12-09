@@ -15,6 +15,7 @@ async function warm(cache: Cache, url: string) {
 }
 
 let pending = Promise.resolve();
+let toolsWarmed = false;
 
 export function syncOfflineWishes(items: Nail[], wishes: ReadonlySet<string>, revision?: string) {
   if (!enabled) return;
@@ -35,5 +36,9 @@ export function syncOfflineWishes(items: Nail[], wishes: ReadonlySet<string>, re
       ...Array.from(media, url => warm(photos, url)),
       ...Array.from(details, url => warm(notes, url)),
     ]);
+    if (media.size && !toolsWarmed) {
+      toolsWarmed = true;
+      void navigator.serviceWorker.ready.then(registration => registration.active?.postMessage('warm-tools')).catch(() => {});
+    }
   }).catch(() => {});
 }

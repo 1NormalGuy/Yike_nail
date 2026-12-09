@@ -5,6 +5,7 @@ import type { Plugin } from 'vite';
 import { imageId, type Library, type Nail } from '../src/data';
 import { buildClusterCandidates, TASTE_KEY, type VisionIndex } from '../src/recommend';
 import { packSwipeBatch, SWIPE_ENTRY_KEY, SWIPE_FEEDBACK_KEY, SWIPE_QUEUE_KEY } from '../src/swipe';
+import { catalogRevision } from './catalog-revision';
 
 const ENTRY_SIZE = 32;
 const SHARD_COUNT = 128;
@@ -17,7 +18,7 @@ function entryShard(id: string) {
 const startImage = `
 (() => {
   const seed = JSON.parse(document.getElementById('yike-swipe-entry').textContent);
-  const entry = window.__yikeSwipeEntry = { revision: seed.revision, updatedAt: seed.updatedAt };
+  const entry = window.__yikeSwipeEntry = { revision: seed.revision, updatedAt: seed.updatedAt, catalogRevision: seed.catalogRevision };
   const params = new URLSearchParams(location.search);
   if (params.has('studio') || params.has('nail') || ['gallery', 'detail'].includes(params.get('mode'))) return;
   const read = key => {
@@ -66,6 +67,7 @@ const startImage = `
 
 export function swipeEntry(): Plugin {
   let publicDir: string;
+  let publicBuild: boolean;
   let signature = '';
   let markup = '';
   const shards = new Map<string, string>();
@@ -73,7 +75,9 @@ export function swipeEntry(): Plugin {
   function loadEntry() {
     const libraryPath = join(publicDir, 'data/nails.json');
     const visionPath = join(publicDir, 'data/vision.json');
-    const versions = [libraryPath, visionPath].map(path => {
+    const taxonomyPath = join(publicDir, 'data/taxonomy.json');
+    const sources = publicBuild ? [libraryPath, visionPath, taxonomyPath] : [libraryPath, visionPath];
+    const versions = sources.map(path => {
       const info = statSync(path, { throwIfNoEntry: false });
       return info && `${info.mtimeMs}:${info.size}`;
     });
@@ -119,7 +123,9 @@ export function swipeEntry(): Plugin {
       }));
     }
     const payload = JSON.stringify({
-      revision, updatedAt: library.updatedAt, ...packSwipeBatch(selected, vision),
+      revision, updatedAt: library.updatedAt,
+      catalogRevision: versions[2] ? catalogRevision(catalogText, readFileSync(taxonomyPath, 'utf8'), visionText) : undefined,
+      ...packSwipeBatch(selected, vision),
     }).replace(/</g, '\\u003c');
     markup = `<script id="yike-swipe-entry" type="application/json">${payload}</script><script>${startImage}</script>`;
     return markup;
@@ -127,7 +133,10 @@ export function swipeEntry(): Plugin {
 
   return {
     name: 'yike-swipe-entry',
-    configResolved: config => { publicDir = config.publicDir; },
+    configResolved(config) {
+      publicDir = config.publicDir;
+      publicBuild = config.command === 'build' && config.mode !== 'studio';
+    },
     transformIndexHtml: { order: 'post', handler: html => html.replace('<!-- swipe-entry -->', () => loadEntry()) },
     configureServer(server) {
       server.middlewares.use((request, response, next) => {

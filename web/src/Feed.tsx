@@ -1,9 +1,8 @@
-import { memo, useCallback, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type Ref } from 'react';
+import { lazy, memo, Suspense, useCallback, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type Ref } from 'react';
 import { Compass, Sparkles, X } from 'lucide-react';
 import { getStored, photoAsset, setStored, wishKey, type Nail, type NailImage } from './data';
 import type { DetailTag } from './Detail';
 import { FeedCard } from './FeedCard';
-import { FeedRecipe } from './FeedRecipe';
 import { feedScenarios, scenarioCandidates, type FeedScenario } from './feedScenarios';
 import { colorSwatches } from './photoVision';
 import { buildClusterCandidates, similarClusters, tasteRecipe, topTasteMatches, VISION_VOCAB, type ClusterCard, type RatedAction, type VisionIndex } from './recommend';
@@ -12,8 +11,10 @@ import {
   readSwipeQueue, reconcileSwipeQueue, SWIPE_ENTRY_KEY, SWIPE_QUEUE_KEY, tasteFromFeedback,
   type CardRating, type SwipeFeedback, type SwipeQueue,
 } from './swipe';
-import { BrowseHeader, Swatch } from './ui';
+import { BrowseHeader, CloseButton, Dialog, Swatch, ToolBoundary, ToolLoading } from './ui';
 import './feed.css';
+
+const FeedRecipe = lazy(() => import('./FeedRecipe'));
 
 const HINT_KEY = 'yike-swipe-queue-hint-seen';
 const HINT_PROGRESS_KEY = 'yike-swipe-hint-progress';
@@ -110,6 +111,7 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
   const [announcement, setAnnouncement] = useState('');
   const [edgeMessage, setEdgeMessage] = useState('');
   const feedHome = useRef<HTMLDivElement>(null);
+  const aura = useRef<HTMLDivElement>(null);
   const gesture = useRef<Gesture | undefined>(undefined);
   const wheelGesture = useRef<WheelGesture | undefined>(undefined);
   const suppressClick = useRef(false);
@@ -121,6 +123,16 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
   const preloaded = useRef(new Map<string, HTMLImageElement>());
   const currentKey = queue.keys[queue.currentIndex];
   const current = cards.get(currentKey);
+  const auraColor = current?.image.dominantColor;
+  useLayoutEffect(() => {
+    const surface = aura.current;
+    if (!surface || !auraColor) return;
+    const active = surface.dataset.layer;
+    if (active && surface.style.getPropertyValue(`--aura-${active}`) === auraColor) return;
+    const next = active === 'base' ? 'top' : 'base';
+    surface.style.setProperty(`--aura-${next}`, auraColor);
+    surface.dataset.layer = next;
+  }, [auraColor]);
   const previous = cards.get(queue.keys[queue.currentIndex - 1]);
   const profile = useMemo(() => feedback && tasteFromFeedback(feedback, cards), [feedback, cards]);
   const personaPicks = useMemo(() => {
@@ -606,6 +618,31 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
     onOpen(current.nail, current.image);
   }
 
+  function closeRecipe() {
+    setRecipeOpen(false);
+  }
+
+  function resetRecipe() {
+    const resetQueue = { ...(regularBrowse.current?.queue ?? queue), exploreBoostSteps: 0 };
+    if (scenario) closeScenario();
+    session.ahead = [];
+    session.queue = resetQueue;
+    setStored(SWIPE_QUEUE_KEY, resetQueue);
+    setPreviewKeys([]);
+    onFeedback(emptySwipeFeedback());
+    setQueue(resetQueue);
+    closeRecipe();
+    onNotice('已重置偏好，想做清单已保留');
+  }
+
+  function exploreRecipe() {
+    if (!scenario) session.ahead = [];
+    setPreviewKeys([]);
+    showQueue({ ...queue, keys: queue.keys.slice(0, queue.currentIndex + 1), exploreBoostSteps: 8 });
+    closeRecipe();
+    onNotice('已开启探索模式，接下来 8 张将多看不同风格');
+  }
+
   function cardStyle(position: -1 | 0 | 1): CSSProperties {
     if (motion?.axis === 'x') {
       const delta = drag?.delta ?? 0;
@@ -644,8 +681,8 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
   const preferredColor = profile && steps >= 6 ? tasteRecipe(profile).topColors[0] : undefined;
   const visibleCards = [[-1, previous], [0, current], [1, upcoming]] as const;
 
-  return <div ref={feedHome} className="feed-home" data-interacting={Boolean(motion) || undefined}
-    style={{ '--feed-photo-color': current?.image.dominantColor } as CSSProperties}>
+  return <div ref={feedHome} className="feed-home" data-interacting={Boolean(motion) || undefined}>
+    <div ref={aura} className="feed-aura" aria-hidden="true" />
     <BrowseHeader wishCount={wishes.length} wishPulse={wishPulse} onWish={onWishGallery} onHome={onHome}>
       <div className="feed-header-actions">
         <div className="feed-scene" ref={scenarioControl}>
@@ -720,25 +757,17 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
     </main>
 
     <div role="status" className="sr-only">{announcement}</div>
-    {recipeOpen && profile && <FeedRecipe profile={profile} vocab={vocab} onTag={onTag} picks={personaPicks}
-      onPick={({ nail, image }) => onOpen(nail, image)}
-      onClose={() => setRecipeOpen(false)} onReset={() => {
-      const resetQueue = { ...(regularBrowse.current?.queue ?? queue), exploreBoostSteps: 0 };
-      if (scenario) closeScenario();
-      session.ahead = [];
-      session.queue = resetQueue;
-      setStored(SWIPE_QUEUE_KEY, resetQueue);
-      setPreviewKeys([]);
-      onFeedback(emptySwipeFeedback());
-      setQueue(resetQueue);
-      setRecipeOpen(false);
-      onNotice('已重置偏好，想做清单已保留');
-    }} onExplore={() => {
-      if (!scenario) session.ahead = [];
-      setPreviewKeys([]);
-      showQueue({ ...queue, keys: queue.keys.slice(0, queue.currentIndex + 1), exploreBoostSteps: 8 });
-      setRecipeOpen(false);
-      onNotice('已开启探索模式，接下来 8 张将多看不同风格');
-    }} />}
+    {recipeOpen && profile && <Dialog title="我的审美配方" className="taste-recipe" onClose={closeRecipe}>
+      <header className="taste-recipe-header">
+        <h2><Sparkles size={21} /> 我的审美配方</h2>
+        <CloseButton onClose={closeRecipe} />
+      </header>
+      <ToolBoundary onClose={closeRecipe} inline>
+        <Suspense fallback={<ToolLoading onClose={closeRecipe} inline />}>
+          <FeedRecipe profile={profile} vocab={vocab} onTag={onTag} picks={personaPicks} onClose={closeRecipe}
+            onPick={({ nail, image }) => onOpen(nail, image)} onReset={resetRecipe} onExplore={exploreRecipe} />
+        </Suspense>
+      </ToolBoundary>
+    </Dialog>}
   </div>;
 });

@@ -1,11 +1,12 @@
 import { useState } from 'react';
-import { Download, RotateCcw, Shuffle, Sparkles } from 'lucide-react';
+import { Download, RotateCcw, Shuffle } from 'lucide-react';
 import { photoAsset, wishKey } from './data';
 import type { DetailTag } from './Detail';
 import { canvasImage, downloadFile } from './exportFile';
 import { colorSwatches } from './photoVision';
 import { tasteRecipe, type ClusterCard, type TasteProfileState, type TasteRecipe, type VisionVocab } from './recommend';
-import { CloseButton, Dialog, Photo, Swatch } from './ui';
+import { Photo, Swatch } from './ui';
+import './feedRecipe.css';
 
 const personaNames: Record<string, string> = {
   奶白米杏: '午后杏仁奶冻派', 裸粉豆沙: '雾粉奶茶派', 蜜桃腮红: '蜜桃日光派', 冰透原色: '冰透晨露派',
@@ -110,7 +111,7 @@ async function savePersona(persona: ReturnType<typeof makePersona>, picks: Clust
   downloadFile(await canvasImage(canvas), 'Yike-Nail-审美手账.png');
 }
 
-export function FeedRecipe({ profile, vocab, picks, onClose, onExplore, onReset, onTag, onPick }: {
+export default function FeedRecipe({ profile, vocab, picks, onClose, onExplore, onReset, onTag, onPick }: {
   profile: TasteProfileState; vocab: VisionVocab; picks: ClusterCard[]; onClose: () => void; onExplore: () => void;
   onReset: () => void; onTag: (tag: DetailTag) => void; onPick: (card: ClusterCard) => void;
 }) {
@@ -140,11 +141,7 @@ export function FeedRecipe({ profile, vocab, picks, onClose, onExplore, onReset,
     }
   }
 
-  return <Dialog title="我的审美配方" className="taste-recipe" onClose={onClose}>
-    <header className="taste-recipe-header">
-      <h2><Sparkles size={21} /> 我的审美配方</h2>
-      <CloseButton onClose={onClose} />
-    </header>
+  return <>
     <div className="taste-recipe-content">
       {recipe.steps < 6
       ? <><p className="taste-intro">已有 {recipe.steps} / 6 张评价。左右滑表态可生成审美配方。</p>
@@ -195,5 +192,5 @@ export function FeedRecipe({ profile, vocab, picks, onClose, onExplore, onReset,
         <button type="button" className="button" disabled={!recipe.steps} onClick={() => setConfirming(true)}><RotateCcw size={15} />重置偏好</button>
       </div>}
     </footer>
-  </Dialog>;
+  </>;
 }

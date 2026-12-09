@@ -2,7 +2,8 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Archive, Check, FileUp, ImagePlus } from 'lucide-react';
 import type { Nail, NailImage } from './data';
 import { downloadFile } from './exportFile';
-import { importJournal, journalToday, validJournalPhoto, type JournalRecord, type JournalTransfer } from './journalStore';
+import { journalToday, validJournalPhoto, type JournalRecord } from './journalStore';
+import { importJournal, type JournalTransfer } from './journalTransfer';
 import { CloseButton, Dialog, Photo } from './ui';
 import './journal.css';
 
