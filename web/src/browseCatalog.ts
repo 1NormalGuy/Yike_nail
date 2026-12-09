@@ -1,4 +1,4 @@
-import { readData, readOptionalData, type Catalog, type DataMeta, type Library } from './data';
+import { feedPreviewPath, readData, readOptionalData, type Catalog, type DataMeta, type Library } from './data';
 import type { VisionIndex } from './recommend';
 
 interface CatalogRequest {
@@ -27,6 +27,12 @@ export function requestBrowseCatalog({ signal, priority, bakedRevision, existing
     ]);
     if (revision && library.revision !== revision && !(allowLegacy && library.revision === undefined)) {
       throw new Error('灵感库版本不一致');
+    }
+    const previewVersion = library.feedPreviewVersion;
+    if (previewVersion) {
+      for (const item of library.items) {
+        for (const image of item.images) image.feedSrc = feedPreviewPath(image.src, previewVersion);
+      }
     }
     return { library, catalog, revision, vision };
   }

@@ -103,7 +103,7 @@ function storeBackupSettings(transfer: JournalTransfer) {
   return rollback;
 }
 
-export function App({ loadHeadingFont }: { loadHeadingFont: () => void }) {
+export function App({ loadHeadingFont, onStartupReady }: { loadHeadingFont: () => void; onStartupReady?: () => void }) {
   const [route, setRoute] = useState(readLocation);
   const [swipeEntry] = useState(() => window.__yikeSwipeEntry);
   const [entryBatch, setEntryBatch] = useState(swipeEntry?.batch);
@@ -220,8 +220,13 @@ export function App({ loadHeadingFont }: { loadHeadingFont: () => void }) {
 
   const onFirstPhoto = useCallback(() => {
     firstPhotoSettled.current = true;
+    onStartupReady?.();
     loadCatalog.current?.();
-  }, []);
+  }, [onStartupReady]);
+
+  useEffect(() => {
+    if (error || data?.library.items.length === 0) onStartupReady?.();
+  }, [data, error, onStartupReady]);
 
   useEffect(() => {
     if (!swipeEntry?.pending) return;

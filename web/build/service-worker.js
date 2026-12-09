@@ -1,6 +1,8 @@
 const shell = 'yike-shell-__SHELL_REVISION__';
 const data = 'yike-browse-data';
 const wishlist = 'yike-wishlist-media';
+const feedMedia = 'yike-feed-previews';
+const feedCacheLimit = 80;
 const files = __SHELL_FILES__;
 const scripts = __SHELL_SCRIPTS__;
 const optional = __OPTIONAL_FILES__;
@@ -52,6 +54,27 @@ function cached(cacheName, request, options) {
   return caches.open(cacheName).then(cache => cache.match(request, options));
 }
 
+function serveFeedPreview(event) {
+  const { request } = event;
+  const cachePromise = caches.open(feedMedia).catch(() => undefined);
+  let downloaded;
+  const response = cachePromise.then(async cache => {
+    const hit = await cache?.match(request, { ignoreVary: true }).catch(() => undefined);
+    if (hit) return hit;
+    const fresh = await fetch(request);
+    if (cache && fresh.ok) downloaded = fresh.clone();
+    return fresh;
+  });
+  event.respondWith(response);
+  event.waitUntil(response.then(async () => {
+    if (!downloaded) return;
+    const cache = await cachePromise;
+    await cache.put(request, downloaded);
+    const entries = await cache.keys();
+    await Promise.all(entries.slice(0, Math.max(0, entries.length - feedCacheLimit)).map(key => cache.delete(key)));
+  }).catch(() => {}));
+}
+
 self.addEventListener('fetch', event => {
   const { request } = event;
   const url = new URL(request.url);
@@ -71,6 +94,8 @@ self.addEventListener('fetch', event => {
       if (hit && (url.searchParams.has('v') || path.split('/').length > 2)) return hit;
       return fetchAndCache(request, data).catch(() => hit || Response.error());
     }));
+  } else if (path.startsWith('media/feed/')) {
+    serveFeedPreview(event);
   } else if (path.startsWith('media/nails/')) {
     event.respondWith(cached(wishlist, request).then(hit => hit || fetch(request)));
   }

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check a production Vite build in a fresh mobile Chromium context."""
 import argparse
-from urllib.parse import parse_qs, urljoin, urlsplit
+from urllib.parse import parse_qs, quote, urljoin, urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -22,9 +22,39 @@ def wait_for_cache(page, cache_name, *, url=None, path=None, present=True):
     )
 
 
+def check_splash(browser, base):
+    context = browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True,
+                                  service_workers="block")
+    page = context.new_page()
+    waiting = []
+    released = False
+
+    def hold_preview(route):
+        if released:
+            route.continue_()
+        else:
+            waiting.append(route)
+
+    page.route("**/media/feed/**", hold_preview)
+    with page.expect_request("**/media/feed/**"):
+        page.goto(base, wait_until="domcontentloaded")
+    splash = page.locator("#yike-startup")
+    expect(splash).to_be_visible()
+    page.wait_for_function("Boolean(document.querySelector('link[rel=preload][as=image][href*=\"/media/feed/\"]'))")
+    released = True
+    for route in waiting:
+        route.continue_()
+    expect(splash).to_have_count(0)
+    expect(page.locator('.swipe-card[data-position="0"] .photo.loaded img')).to_be_visible()
+    page.goto(urljoin(base, "?mode=gallery"), wait_until="domcontentloaded")
+    expect(splash).to_be_hidden()
+    context.close()
+
+
 def check_pwa(base):
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
+        check_splash(browser, base)
         context = browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True)
         page = context.new_page()
         errors = []
@@ -62,14 +92,16 @@ def check_pwa(base):
         page.evaluate("window.releaseMeta()")
         card = page.locator('.swipe-card[data-position="0"]')
         photo = card.get_attribute("data-photo")
-        image_url = card.locator(".swipe-picture img").evaluate("image => image.src")
+        preview_url = card.locator(".swipe-picture img").evaluate("image => image.src")
+        assert "/media/feed/" in urlsplit(preview_url).path
 
         meta_response = context.request.get(urljoin(base, "data/meta.json"))
         meta = meta_response.json()
         revision = meta["revision"]
         assert revision and "updatedAt" in meta and len(meta_response.body()) < 100
         index_path = f"data/nails-index.json?v={revision}"
-        index = context.request.get(urljoin(base, index_path)).json()["items"]
+        library = context.request.get(urljoin(base, index_path)).json()
+        index = library["items"]
         assert index and all(not {"sourceUrl", "noteText", "authorName"} & entry.keys() for entry in index)
         for name in ("nails-index", "taxonomy", "vision"):
             url = urljoin(base, f"data/{name}.json?v={revision}")
@@ -81,6 +113,14 @@ def check_pwa(base):
         wish_key = page.wait_for_function("""photo => JSON.parse(localStorage.getItem('yike-photo-wishes-v2') || '[]')
             .map(JSON.parse).find(([, image]) => image === photo)""", arg=photo).json_value()
         note_id, _ = wish_key
+        item = next(item for item in index if item["id"] == note_id)
+        original = next(image for image in item["images"] if (image.get("imageId") or image["src"]) == photo)
+        version = f"?v={quote(original['imageId'], safe='')}" if original.get("imageId") else ""
+        image_url = urljoin(base, original["src"] + version)
+        preview_path = original["src"].replace("media/nails/", f"media/feed/{library['feedPreviewVersion']}/", 1)
+        assert preview_url == urljoin(base, preview_path + version)
+        assert page.evaluate("async url => (await fetch(url)).ok", preview_url)
+        wait_for_cache(page, "yike-feed-previews", url=preview_url)
         wait_for_cache(page, "yike-wishlist-media", url=image_url)
         shard_url = wait_for_cache(page, "yike-browse-data", path=f"/notes-detail/{revision}/")
         note = context.request.get(shard_url).json()[note_id]

@@ -1,8 +1,9 @@
 import { lazy, memo, Suspense, useCallback, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type Ref } from 'react';
 import { Compass, Sparkles, X } from 'lucide-react';
-import { getStored, photoAsset, setStored, wishKey, type Nail, type NailImage } from './data';
+import { feedPhotoAsset, getStored, setStored, wishKey, type Nail, type NailImage } from './data';
 import type { DetailTag } from './Detail';
 import { FeedCard } from './FeedCard';
+import { useFeedMedia } from './feedMedia';
 import { feedScenarios, scenarioCandidates, type FeedScenario } from './feedScenarios';
 import { colorSwatches } from './photoVision';
 import { buildClusterCandidates, similarClusters, tasteRecipe, topTasteMatches, VISION_VOCAB, type ClusterCard, type RatedAction, type VisionIndex } from './recommend';
@@ -18,7 +19,9 @@ const FeedRecipe = lazy(() => import('./FeedRecipe'));
 
 const HINT_KEY = 'yike-swipe-queue-hint-seen';
 const HINT_PROGRESS_KEY = 'yike-swipe-hint-progress';
-const ANIMATION_FALLBACK_MS = 380;
+const ANIMATION_FALLBACK_MS = 250;
+const TOUCH_ANIMATION_FALLBACK_MS = 155;
+const SWIPE_WAIT_MS = 1600;
 const CARD_GAP = 6;
 const TAP_SLOP = 12;
 const AXIS_LOCK_DISTANCE = 28;
@@ -26,13 +29,20 @@ const AXIS_DOMINANCE = 1.55;
 const SWIPE_EDGE = 20;
 const WHEEL_IDLE_MS = 140;
 const WHEEL_THRESHOLD = 28;
-const LOOKAHEAD = 4;
+const LOOKAHEAD = 8;
 
 export interface FeedStart { nailId: string; imageId: string; token: number; similar?: boolean }
 export interface FeedSession { queue?: SwipeQueue; ahead?: string[] }
 
 type Axis = 'x' | 'y';
 type Direction = -1 | 1;
+type SwipeRating = { direction: Direction; message: string };
+
+interface PendingStep {
+  key: string;
+  offset: Direction;
+  rating?: SwipeRating;
+}
 
 interface Gesture {
   pointer: number;
@@ -44,15 +54,20 @@ interface Gesture {
   moved: boolean;
   pivot: { x: number; y: number };
   axis?: Axis;
+  preview?: ClusterCard;
+  previewOffset?: Direction;
+  afterSlide?: string;
 }
 
 interface CrossAxis { cross: number; pivot: Gesture['pivot'] }
 
+interface DragPreview { card?: ClusterCard; offset: Direction }
+
 type CardAnimation =
   | { phase: 'advance'; axis: Axis; direction: Direction; queue: SwipeQueue; touch?: CrossAxis }
-  | { phase: 'return'; axis: Axis; touch?: CrossAxis };
+  | { phase: 'return'; axis: Axis; touch?: CrossAxis; preview: DragPreview };
 
-type CardMotion = CardAnimation | { phase: 'drag'; axis: Axis; delta: number; touch: CrossAxis };
+type CardMotion = CardAnimation | { phase: 'drag'; axis: Axis; delta: number; touch: CrossAxis; preview: DragPreview };
 
 interface WheelGesture {
   time: number;
@@ -105,6 +120,7 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
     onFirstPhoto();
   }, [onFirstPhoto]);
   const [motion, setMotion] = useState<CardMotion>();
+  const [pending, setPending] = useState<PendingStep>();
   const [recipeOpen, setRecipeOpen] = useState(false);
   const [wishPulse, setWishPulse] = useState(0);
   const [hint, setHint] = useState(() => getStored(HINT_KEY, false) ? 3 : getStored(HINT_PROGRESS_KEY, 0));
@@ -113,6 +129,7 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
   const feedHome = useRef<HTMLDivElement>(null);
   const aura = useRef<HTMLDivElement>(null);
   const gesture = useRef<Gesture | undefined>(undefined);
+  const queuedVertical = useRef<{ key: string; offset: Direction } | undefined>(undefined);
   const wheelGesture = useRef<WheelGesture | undefined>(undefined);
   const suppressClick = useRef(false);
   const animating = useRef(false);
@@ -120,7 +137,6 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
   const animationTimer = useRef<number | undefined>(undefined);
   const edgeTimer = useRef<number | undefined>(undefined);
   const shownAt = useRef(0);
-  const preloaded = useRef(new Map<string, HTMLImageElement>());
   const currentKey = queue.keys[queue.currentIndex];
   const current = cards.get(currentKey);
   const auraColor = current?.image.dominantColor;
@@ -164,6 +180,19 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
       .flatMap(key => { const card = cards.get(key); return card ? [card] : []; });
     return [...history, ...(previews.length ? previews : !history.length && upcoming ? [upcoming] : [])].slice(0, LOOKAHEAD);
   }, [queue.currentIndex, queue.keys, cards, previews, upcoming]);
+  const mediaCards = useMemo(() => {
+    const before = queue.currentIndex >= 2 ? cards.get(queue.keys[queue.currentIndex - 2]) : undefined;
+    return [...new Map([current, upcoming, previous, ...forward, before].flatMap(card =>
+      card ? [[wishKey(card.nail, card.image), card] as const] : [])).values()];
+  }, [cards, current, forward, previous, queue.currentIndex, queue.keys, upcoming]);
+  const mediaSources = useMemo(() => mediaCards.map(card => feedPhotoAsset(card.image)), [mediaCards]);
+  const activeSource = current && feedPhotoAsset(current.image);
+  const { media, settle: settlePhoto, retry: retryPhotos } = useFeedMedia(mediaSources, activeSource, firstPhotoReady);
+  const activeMediaState = activeSource ? media.get(activeSource)?.state : undefined;
+
+  useEffect(() => {
+    if (!firstPhotoReady && (activeMediaState === 'loaded' || activeMediaState === 'failed')) markFirstPhotoReady();
+  }, [activeMediaState, firstPhotoReady, markFirstPhotoReady]);
 
   useEffect(() => {
     if (!firstPhotoReady || !current || !profile || !feedback || animation) return;
@@ -173,7 +202,7 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
       const staged = previews.length ? previews : !nextKey && upcoming ? [upcoming] : [];
       const keys = staged.map(card => wishKey(card.nail, card.image));
       const projected: SwipeQueue = { ...queue, keys: [...queue.keys, ...keys], currentIndex: queue.keys.length + keys.length - 1 };
-      while (keys.length < needed) {
+      while (keys.length < needed && keys.length < staged.length + 3) {
         const next = previewNext(projected, scopedCandidates, cards, profile, feedback);
         if (!next) break;
         const key = wishKey(next.nail, next.image);
@@ -191,28 +220,6 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
     const timer = window.setTimeout(fill, 0);
     return () => window.clearTimeout(timer);
   }, [firstPhotoReady, current, profile, feedback, animation, queue, previews, previewKeys, nextKey, upcoming, scopedCandidates, cards, session, scenario]);
-
-  useEffect(() => {
-    if (!firstPhotoReady) return;
-    const urls = forward.map(card => photoAsset(card.image));
-    const keep = new Set(urls);
-    if (current) keep.add(photoAsset(current.image));
-    if (previous) keep.add(photoAsset(previous.image));
-    for (const url of preloaded.current.keys()) {
-      if (!keep.has(url)) preloaded.current.delete(url);
-    }
-    for (const url of urls) {
-      if (preloaded.current.has(url)) continue;
-      const image = new Image();
-      image.fetchPriority = 'low';
-      image.decoding = 'async';
-      image.src = url;
-      preloaded.current.set(url, image);
-      void image.decode?.().catch(() => {
-        if (preloaded.current.get(url) === image) preloaded.current.delete(url);
-      });
-    }
-  }, [firstPhotoReady, forward, current, previous]);
 
   useEffect(() => {
     if (!firstPhotoReady || !entryRevision || !current || animation || scenario) return;
@@ -387,23 +394,17 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
     }
     animating.current = true;
     setMotion(next);
-    animationTimer.current = window.setTimeout(() => finishAnimation(next), ANIMATION_FALLBACK_MS);
+    const timeout = matchMedia('(pointer: coarse)').matches ? TOUCH_ANIMATION_FALLBACK_MS : ANIMATION_FALLBACK_MS;
+    animationTimer.current = window.setTimeout(() => finishAnimation(next), timeout);
   }
 
   function returnCard() {
-    if (drag) animate({ phase: 'return', axis: drag.axis, touch: drag.touch });
+    if (drag) animate({ phase: 'return', axis: drag.axis, touch: drag.touch, preview: drag.preview });
   }
 
-  function step(offset: Direction, rating?: { direction: Direction; message: string }) {
-    if (animating.current) return;
-    const neighbor = offset === 1 ? upcoming : previous;
-    if (!neighbor) {
-      returnCard();
-      if (offset === 1 && !catalogReady && error) onRetry();
-      announceEdge(offset, rating?.message);
-      return;
-    }
+  function advance(neighbor: ClusterCard, offset: Direction, rating?: SwipeRating) {
     if (!rating) completeHint('y');
+    window.clearTimeout(edgeTimer.current);
     setEdgeMessage('');
     const currentIndex = queue.currentIndex + offset;
     const firstView = currentIndex === queue.keys.length;
@@ -416,6 +417,75 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
     remember(next);
     animate({ phase: 'advance', axis: rating ? 'x' : 'y', direction: rating?.direction ?? offset, queue: next, touch: drag?.touch });
   }
+
+  function readyNeighbor(offset: Direction, preferred?: ClusterCard) {
+    const planned = offset === 1 ? upcoming : previous;
+    if (preferred && media.get(feedPhotoAsset(preferred.image))?.state === 'loaded'
+      && (preferred === planned || (offset === 1 && !queue.keys[queue.currentIndex + 1] && forward.includes(preferred)))) {
+      return preferred;
+    }
+    if (planned && media.get(feedPhotoAsset(planned.image))?.state === 'loaded') return planned;
+    // Recorded queue positions, including a return to the last photo, are never skipped.
+    if (offset === 1 && !queue.keys[queue.currentIndex + 1]) {
+      return forward.find(card => media.get(feedPhotoAsset(card.image))?.state === 'loaded');
+    }
+  }
+
+  function step(offset: Direction, rating?: SwipeRating, preferred?: ClusterCard) {
+    if (animating.current || pending) return;
+    const planned = offset === 1 ? upcoming : previous;
+    if (!planned) {
+      returnCard();
+      if (offset === 1 && !catalogReady && error) onRetry();
+      announceEdge(offset, rating?.message);
+      return;
+    }
+    const ready = readyNeighbor(offset, preferred);
+    if (ready) {
+      advance(ready, offset, rating);
+      return;
+    }
+    retryPhotos();
+    returnCard();
+    window.clearTimeout(edgeTimer.current);
+    const notice = '正在准备图片…';
+    setEdgeMessage(notice);
+    setAnnouncement(rating ? `${rating.message}。${notice}` : notice);
+    setPending({ key: currentKey, offset, rating });
+  }
+
+  const resolvePending = useEffectEvent(() => {
+    if (!pending) return;
+    if (pending.key !== currentKey) { setPending(undefined); return; }
+    if (animating.current) return;
+    const ready = readyNeighbor(pending.offset);
+    if (!ready) return;
+    setPending(undefined);
+    advance(ready, pending.offset, pending.rating);
+  });
+
+  useEffect(() => { resolvePending(); }, [animation, currentKey, media, pending, upcoming]);
+
+  const replayVertical = useEffectEvent(() => {
+    const queued = queuedVertical.current;
+    if (!queued || animating.current) return;
+    queuedVertical.current = undefined;
+    if (queued.key === currentKey) step(queued.offset);
+  });
+
+  useEffect(() => { replayVertical(); }, [animation, currentKey]);
+
+  useEffect(() => {
+    if (!pending) return;
+    const timer = window.setTimeout(() => {
+      setPending(undefined);
+      const notice = '图片还在加载，稍后再滑';
+      setEdgeMessage(notice);
+      setAnnouncement(notice);
+      edgeTimer.current = window.setTimeout(() => setEdgeMessage(''), 1800);
+    }, SWIPE_WAIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [pending]);
 
   const handleWheel = useEffectEvent((event: WheelEvent) => {
     if (!current || recipeOpen || scenarioOpen || gesture.current || event.defaultPrevented
@@ -498,8 +568,8 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
     return scenario ? scenarioRatings[key] ?? 'neutral' : ratingFor(feedback, key);
   }
 
-  function rate(action: RatedAction) {
-    if (!current || animating.current) return;
+  function rate(action: RatedAction, preferred?: ClusterCard) {
+    if (!current || animating.current || pending) return;
     const result = scenario ? ratingAt(currentKey) === action ? 'neutral' : action
       : onRate(currentKey, action, performance.now() - shownAt.current);
     if (!result) {
@@ -522,7 +592,7 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
       setWishPulse(value => value + 1);
       if (!wishes.includes(currentKey)) celebrateLike(current);
     }
-    step(1, { direction: action === 'like' ? 1 : -1, message });
+    step(1, { direction: action === 'like' ? 1 : -1, message }, preferred);
   }
 
   const handleKey = useEffectEvent((event: KeyboardEvent) => {
@@ -559,7 +629,9 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
   }, []);
 
   function begin(event: PointerEvent<HTMLElement>) {
-    if (!current || event.button !== 0 || !event.isPrimary || animating.current) return;
+    const afterSlide = animation?.phase === 'advance' && animation.axis === 'y' && event.pointerType === 'touch'
+      ? animation.queue.keys[animation.queue.currentIndex] : undefined;
+    if (!current || event.button !== 0 || !event.isPrimary || (animating.current && !afterSlide) || pending) return;
     suppressClick.current = false;
     if (event.clientX < SWIPE_EDGE || event.clientX > window.innerWidth - SWIPE_EDGE) return;
     const card = event.currentTarget.querySelector('.swipe-card[data-position="0"]');
@@ -570,7 +642,7 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
       horizontalThreshold: Math.min(96, 0.24 * bounds.width),
       verticalThreshold: Math.min(84, 0.16 * bounds.height), moved: false,
       pivot: { x: clamp((event.clientX - pivot.left) / pivot.width, 0, 1),
-        y: clamp((event.clientY - pivot.top) / pivot.height, 0, 1) },
+        y: clamp((event.clientY - pivot.top) / pivot.height, 0, 1) }, afterSlide,
     };
   }
 
@@ -584,11 +656,15 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
       active.axis = dominantAxis(dx, dy);
       if (active.axis) event.currentTarget.setPointerCapture(event.pointerId);
     }
-    if (!active.axis) return;
-    const atEdge = active.axis === 'y' && (dy > 0 ? !previous : !upcoming);
+    if (!active.axis || animating.current || (active.afterSlide && active.axis === 'x')) return;
+    const offset = active.axis === 'y' && dy > 0 ? -1 : 1;
+    if (!active.preview || active.previewOffset !== offset) active.preview = readyNeighbor(offset);
+    active.previewOffset = offset;
+    const atEdge = active.axis === 'y' && !active.preview;
     const delta = active.axis === 'x' ? dx : dy;
     setMotion({ phase: 'drag', axis: active.axis, delta: atEdge ? clamp(delta * 0.22, -30, 30) : delta,
-      touch: { cross: clamp(dy * 0.18, -42, 42), pivot: active.pivot } });
+      touch: { cross: clamp(dy * 0.18, -42, 42), pivot: active.pivot },
+      preview: { card: active.preview, offset } });
   }
 
   function end(event: PointerEvent<HTMLElement>, cancelled = false) {
@@ -600,13 +676,16 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
     suppressClick.current = cancelled || active.moved || Math.hypot(dx, dy) >= TAP_SLOP;
     if (!cancelled && active.axis && active.axis === dominantAxis(dx, dy)) {
       const duration = Math.max(1, performance.now() - active.time);
-      if (active.axis === 'x' && (horizontal >= active.horizontalThreshold
+      if (active.axis === 'x' && !active.afterSlide && (horizontal >= active.horizontalThreshold
         || (horizontal >= 42 && duration < 260 && horizontal / duration >= 0.55))) {
-        rate(dx > 0 ? 'like' : 'dislike');
+        rate(dx > 0 ? 'like' : 'dislike', active.preview);
         return;
       }
       if (active.axis === 'y' && (vertical >= active.verticalThreshold || (vertical >= 42 && duration < 240))) {
-        step(dy < 0 ? 1 : -1);
+        const offset = dy < 0 ? 1 : -1;
+        if (active.afterSlide && (animating.current || active.afterSlide !== currentKey)) {
+          queuedVertical.current = { key: active.afterSlide, offset };
+        } else step(offset, undefined, active.preview);
         return;
       }
     }
@@ -679,7 +758,13 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
   } : undefined;
   const steps = profile?.effectiveSteps ?? 0;
   const preferredColor = profile && steps >= 6 ? tasteRecipe(profile).topColors[0] : undefined;
-  const visibleCards = [[-1, previous], [0, current], [1, upcoming]] as const;
+  const preview = motion?.phase === 'drag' || motion?.phase === 'return' ? motion.preview : undefined;
+  const visibleCards = [[-1, preview?.offset === -1 ? preview.card : previous], [0, current],
+    [1, preview?.offset === 1 ? preview.card : upcoming]] as const;
+  const displayed = new Set(visibleCards.flatMap(([, card]) => card ? [wishKey(card.nail, card.image)] : []));
+  const buffer = mediaCards.filter(card => !displayed.has(wishKey(card.nail, card.image))
+    && media.has(feedPhotoAsset(card.image)));
+  const mountedCards = [...visibleCards, ...buffer.map(card => ['buffer', card] as const)];
 
   return <div ref={feedHome} className="feed-home" data-interacting={Boolean(motion) || undefined}>
     <div ref={aura} className="feed-aura" aria-hidden="true" />
@@ -735,13 +820,15 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
               finishAnimation(animation);
             }
           }}>
-          {visibleCards.map(([position, card]) => {
+          {mountedCards.map(([position, card]) => {
             if (!card) return null;
             const key = wishKey(card.nail, card.image);
-            return <FeedCard key={key} card={card} position={position} vocab={vocab} rating={ratingAt(key)}
-              stamp={position === 0 ? stamp : undefined} style={cardStyle(position)}
-              dragging={Boolean(drag)} onOpen={open} onRate={rate} catalogReady={catalogReady} loadPhoto={firstPhotoReady}
-              onPhotoSettled={position === 0 && !firstPhotoReady ? markFirstPhotoReady : undefined} />;
+            return <FeedCard key={key} card={card} position={position} vocab={vocab}
+              rating={position === 'buffer' ? 'neutral' : ratingAt(key)}
+              stamp={position === 0 ? stamp : undefined} style={position === 'buffer' ? undefined : cardStyle(position)}
+              dragging={position === 'buffer' ? undefined : Boolean(drag)}
+              onOpen={position === 0 ? open : undefined} onRate={position === 0 ? rate : undefined} catalogReady={catalogReady}
+              loadPhoto={media.has(feedPhotoAsset(card.image))} onPhotoSettled={settlePhoto} />;
           })}
           {edgeMessage && <p className="swipe-edge-message">{edgeMessage}</p>}
         </div>

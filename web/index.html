@@ -11,9 +11,105 @@
     <meta name="apple-mobile-web-app-title" content="Yike Nail" />
     <meta name="description" content="Yike Nail 个人美甲灵感收藏库，按色系、工艺、甲型和氛围查找喜欢的款式。" />
     <title>Yike Nail · 美甲灵感库</title>
+    <style>
+      html { background: #fbf6f1; }
+      #yike-startup { display: none; }
+      html[data-yike-startup] #yike-startup {
+        display: grid; place-items: center; position: fixed; inset: 0; z-index: 100;
+        padding: max(16px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right))
+          max(16px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+        background: radial-gradient(ellipse at 50% 42%, #fffdfb 0%, #fbf6f1 62%);
+        color: #2c211d; text-align: center;
+        font: 14px/1.55 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+        transition: opacity 180ms ease-out;
+      }
+      html[data-yike-startup="leaving"] #yike-startup { opacity: 0; pointer-events: none; }
+      .startup-brand { display: grid; justify-items: center; gap: 12px; }
+      .startup-avatar {
+        display: grid; place-items: center; position: relative; width: clamp(72px, 20vw, 92px);
+        aspect-ratio: 1; overflow: hidden; border-radius: 50%; border: 1px solid #ead9d0;
+        background: #f4eae1; color: #8a333b; box-shadow: 0 8px 26px -12px #754a3b69;
+        font: 600 38px/1 Georgia, serif;
+      }
+      .startup-avatar::after {
+        content: ''; position: absolute; inset: 0;
+        background: var(--startup-portrait, none) center / cover no-repeat;
+      }
+      .startup-name { margin: 4px 0 0; font: 600 clamp(32px, 9vw, 46px)/1.1 Georgia, serif; letter-spacing: -.045em; }
+      .startup-status, .startup-recovery p { margin: 0; color: #6b5b53; }
+      .startup-progress {
+        display: block; width: 28px; height: 2px; margin-top: 7px; border-radius: 999px;
+        background: #ad4b54; animation: startup-pulse 1.15s ease-in-out infinite alternate;
+      }
+      .startup-recovery { display: none; }
+      .startup-recovery a { display: inline-flex; align-items: center; min-height: 44px; color: #8a333b; text-decoration: underline; }
+      html[data-yike-startup="recovery"] :is(.startup-status, .startup-progress) { display: none; }
+      html[data-yike-startup="recovery"] .startup-recovery { display: grid; justify-items: center; }
+      @keyframes startup-pulse { from { opacity: .35; transform: scaleX(.5); } to { opacity: .8; transform: scaleX(1); } }
+      @media (prefers-reduced-motion: reduce) {
+        html[data-yike-startup] #yike-startup { transition: none; }
+        .startup-progress { animation: none; }
+      }
+    </style>
+    <script>
+      (() => {
+        const params = new URLSearchParams(location.search);
+        if (params.has('studio') || params.has('nail') || ['gallery', 'detail'].includes(params.get('mode'))) return;
+        const page = document.documentElement;
+        page.dataset.yikeStartup = 'loading';
+        page.style.setProperty('--startup-portrait', "url('./icons/brand-avatar.webp?v=portrait-a76b5094')");
+        let timer;
+        function recover() {
+          if (page.dataset.yikeStartup === 'loading') page.dataset.yikeStartup = 'recovery';
+        }
+        function moduleFailed(event) {
+          if (event.target instanceof HTMLScriptElement && event.target.type === 'module') recover();
+        }
+        function dismiss() {
+          if (!page.dataset.yikeStartup || page.dataset.yikeStartup === 'leaving') return;
+          clearTimeout(timer);
+          window.removeEventListener('error', moduleFailed, true);
+          delete window.__yikeDismissStartup;
+          const app = document.getElementById('root');
+          if (app) app.inert = false;
+          const splash = document.getElementById('yike-startup');
+          function remove() {
+            splash?.remove();
+            delete page.dataset.yikeStartup;
+            page.style.removeProperty('--startup-portrait');
+          }
+          if (!splash || matchMedia('(prefers-reduced-motion: reduce)').matches) return remove();
+          splash.setAttribute('aria-hidden', 'true');
+          page.dataset.yikeStartup = 'leaving';
+          splash.addEventListener('transitionend', remove, { once: true });
+          setTimeout(remove, 220);
+        }
+        window.__yikeDismissStartup = dismiss;
+        window.addEventListener('error', moduleFailed, true);
+        document.addEventListener('DOMContentLoaded', () => {
+          if (['loading', 'recovery'].includes(page.dataset.yikeStartup)) document.getElementById('root').inert = true;
+        }, { once: true });
+        timer = setTimeout(() => {
+          if (document.getElementById('root')?.firstElementChild) dismiss();
+          else recover();
+        }, 6_000);
+      })();
+    </script>
     <!-- swipe-entry -->
   </head>
   <body>
+    <div id="yike-startup">
+      <div class="startup-brand">
+        <span class="startup-avatar" aria-hidden="true">Y</span>
+        <p class="startup-name">Yike Nail</p>
+        <p class="startup-status" role="status">正在打开美甲灵感库</p>
+        <span class="startup-progress" aria-hidden="true"></span>
+        <div class="startup-recovery" role="status">
+          <p>暂时无法打开美甲灵感库</p>
+          <a href="">重新加载</a>
+        </div>
+      </div>
+    </div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

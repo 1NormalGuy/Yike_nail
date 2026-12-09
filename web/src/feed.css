@@ -51,3 +51,16 @@
   .feed-home .swipe-edge-message { transition: none; }
   .swipe-opinions .icon-button:active:not(:disabled) { scale: none; }
 }
+.swipe-photo-buffer {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+.feed-home .swipe-picture .photo.loaded img { transition-duration: 0s; }
+@media (prefers-reduced-motion: no-preference) {
+  .feed-home .swipe-stack[data-sliding] .swipe-card { transition-duration: 180ms; }
+}
+@media (pointer: coarse) and (prefers-reduced-motion: no-preference) {
+  .feed-home .swipe-stack[data-sliding] .swipe-card { transition-duration: 120ms; }
+}

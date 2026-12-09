@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { normalizePath, type Plugin } from 'vite';
 import { noteDetailsData, type Library, type NoteDetails } from '../src/data';
 import { catalogRevision } from './catalog-revision';
+import { FEED_PREVIEW_VERSION } from './feed-previews';
 
 export function browseData(): Plugin {
   let publicDir: string;
@@ -42,7 +43,7 @@ export function browseData(): Plugin {
       const emitJson = (name: string, data: unknown) => this.emitFile({
         type: 'asset', fileName: `data/${name}.json`, source: JSON.stringify(data),
       });
-      emitJson('nails-index', { ...library, revision, items });
+      emitJson('nails-index', { ...library, revision, feedPreviewVersion: FEED_PREVIEW_VERSION, items });
       emitJson('nails-search', search);
       emitJson('meta', { revision, updatedAt: library.updatedAt });
       for (const [path, shard] of notes) emitJson(path, shard);

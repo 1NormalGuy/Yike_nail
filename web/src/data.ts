@@ -5,6 +5,7 @@ export type Catalog = Record<Dimension, { label: string; options: { label: strin
 
 export interface NailImage {
   src: string;
+  feedSrc?: string;
   width: number;
   height: number;
   dominantColor: string;
@@ -34,6 +35,7 @@ export interface Library {
   version: number;
   updatedAt: string | null;
   items: Nail[];
+  feedPreviewVersion?: string;
 }
 
 export interface Filters {
@@ -150,6 +152,15 @@ export function imageId(image: NailImage) {
 export function photoAsset(image: NailImage) {
   const url = asset(image.src);
   return image.imageId ? `${url}?v=${encodeURIComponent(image.imageId)}` : url;
+}
+
+export function feedPhotoAsset(image: NailImage) {
+  return image.feedSrc ? photoAsset({ ...image, src: image.feedSrc }) : photoAsset(image);
+}
+
+export function feedPreviewPath(src: string, version: string) {
+  if (!/^media\/nails\/[\w-]+\/[\w.-]+\.webp$/.test(src) || !/^[\w-]+$/.test(version)) return;
+  return src.replace('media/nails/', `media/feed/${version}/`);
 }
 
 export function wishedByStudio(nail: Nail, image: NailImage) {

@@ -6,6 +6,7 @@ import { imageId, type Library, type Nail } from '../src/data';
 import { buildClusterCandidates, TASTE_KEY, type VisionIndex } from '../src/recommend';
 import { packSwipeBatch, SWIPE_ENTRY_KEY, SWIPE_FEEDBACK_KEY, SWIPE_QUEUE_KEY } from '../src/swipe';
 import { catalogRevision } from './catalog-revision';
+import { FEED_PREVIEW_VERSION, withFeedPreviews } from './feed-previews';
 
 const ENTRY_SIZE = 32;
 const SHARD_COUNT = 128;
@@ -35,13 +36,15 @@ const startImage = `
       key: JSON.stringify([note.id, image.imageId || image.src]), image,
     })));
     const selected = currentKey ? cards.find(card => card.key === currentKey) : cards[Math.floor(Math.random() * cards.length)];
-    if (!selected || !/^media\\/nails\\/[\\w-]+\\/[\\w.-]+\\.webp$/.test(selected.image.src)) return;
+    if (!selected) return;
+    const { src, feedSrc, imageId } = selected.image;
+    const path = feedSrc || src;
+    if (!/^media\\/(?:nails|feed\\/[\\w-]+)\\/[\\w-]+\\/[\\w.-]+\\.webp$/.test(path)) return;
     const link = document.createElement('link');
     link.rel = 'preload';
     link.as = 'image';
     link.setAttribute('fetchpriority', 'high');
-    const { src, imageId } = selected.image;
-    link.href = './' + src + (imageId ? '?v=' + encodeURIComponent(imageId) : '');
+    link.href = './' + path + (imageId ? '?v=' + encodeURIComponent(imageId) : '');
     document.head.append(link);
     return entry.batch = { items: batch.items, vision: batch.vision, firstKey: selected.key,
       ahead: Array.isArray(batch.ahead) ? batch.ahead : undefined };
@@ -89,7 +92,8 @@ export function swipeEntry(): Plugin {
 
     const catalogText = readFileSync(libraryPath, 'utf8');
     const visionText = versions[1] ? readFileSync(visionPath, 'utf8') : '';
-    const library = JSON.parse(catalogText) as Library;
+    const original = JSON.parse(catalogText) as Library;
+    const library = publicBuild ? withFeedPreviews(original, publicDir) : original;
     const vision = visionText ? JSON.parse(visionText) as VisionIndex : undefined;
     const candidates = buildClusterCandidates(library.items, vision).flatMap(card => {
       if (!card.image.src.startsWith('media/nails/') || card.image.src.split('/').includes('..')) return [];
@@ -104,7 +108,8 @@ export function swipeEntry(): Plugin {
       selected.push(card);
       if (selected.length === ENTRY_SIZE) break;
     }
-    const revision = createHash('sha256').update(catalogText).update(visionText).digest('hex').slice(0, 16);
+    const revision = createHash('sha256').update(publicBuild ? FEED_PREVIEW_VERSION : '')
+      .update(catalogText).update(visionText).digest('hex').slice(0, 16);
     const groups = new Map<number, Nail[]>();
     for (const note of library.items) {
       const bucket = entryShard(note.id);

@@ -1034,6 +1034,83 @@ def touch(browser, url, screenshots, errors):
     context.close()
 
 
+def buffered_swipe(browser, url, errors):
+    slow_catalog = """(() => {
+        const fetchOriginal = window.fetch.bind(window);
+        window.fetch = (input, options) => /\\/data\\/(nails|nails-index|vision)\\.json$/.test(new URL(input, location.href).pathname)
+            ? new Promise(() => {}) : fetchOriginal(input, options);
+    })();"""
+    context = browser.new_context(viewport={"width":393,"height":852}, has_touch=True, is_mobile=True,
+                                  service_workers="block")
+    context.add_init_script(slow_catalog)
+    page = context.new_page()
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    media = re.compile(r"/media/(?:nails|feed)/.*\.webp(?:\?|$)")
+    requested = []
+    held = []
+
+    def hold_next(route):
+        photo_url = route.request.url
+        if photo_url not in requested:
+            requested.append(photo_url)
+        if len(requested) > 1 and photo_url == requested[1]:
+            held.append(route)
+        else:
+            route.continue_()
+
+    page.route(media, hold_next)
+    page.goto(url, wait_until="domcontentloaded")
+    expect(page.locator(TOP + " .photo.loaded img")).to_be_visible()
+    first, blocked = current(page), current(page, NEXT)
+    expect(page.locator(NEXT + " .photo.loading img")).to_have_attribute("src", re.compile(re.escape(requested[1].split("/media/")[-1])))
+    page.locator(".swipe-photo-buffer .photo.loaded img").first.wait_for(state="attached")
+    assert held
+    swipe = touch_drag(context, page)
+    swipe(130, 0)
+    alternate = advance(page, first)
+    assert alternate != blocked
+    expect(page.locator(TOP + " .photo.loaded img")).to_be_visible()
+    assert len(page.evaluate(WISHES)) == 1
+    swipe(0, 145)
+    expect_rating(page, first, "like", "已喜欢")
+    swipe(0, -145)
+    expect_rating(page, alternate, "neutral")
+    context.close()
+
+    stalled = browser.new_context(viewport={"width":393,"height":852}, has_touch=True, is_mobile=True,
+                                  service_workers="block", reduced_motion="reduce")
+    stalled.add_init_script(slow_catalog)
+    page = stalled.new_page()
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    held = []
+    first_url = None
+
+    def hold_all_next(route):
+        nonlocal first_url
+        first_url = first_url or route.request.url
+        if route.request.url == first_url:
+            route.continue_()
+        else:
+            held.append(route)
+
+    page.route(media, hold_all_next)
+    page.goto(url, wait_until="domcontentloaded")
+    expect(page.locator(TOP + " .photo.loaded img")).to_be_visible()
+    first, planned = current(page), current(page, NEXT)
+    swipe = touch_drag(stalled, page)
+    swipe(0, -145)
+    expect(page.locator(".swipe-edge-message")).to_have_text("图片还在加载，稍后再滑")
+    assert current(page) == first
+    expect(page.locator(TOP + " .photo.loaded img")).to_be_visible()
+    assert 1 <= len(held) <= 3, len(held)
+    held[0].continue_()
+    expect(page.locator(NEXT + " .photo.loaded img")).to_have_count(1)
+    swipe(0, -145)
+    expect_rating(page, planned, "neutral")
+    expect(page.locator(TOP + " .photo.loaded img")).to_be_visible()
+    stalled.close()
+
+
 def last_card(browser, url, errors):
     context = browser.new_context(viewport={"width": 393, "height": 852}, has_touch=True, is_mobile=True,
                                   device_scale_factor=1, reduced_motion="reduce")
@@ -1165,6 +1242,7 @@ def main():
             wish_decisions(browser, args.url, errors)
             detail_loading(browser, args.url, errors)
             detail_tools(browser, args.url, errors)
+            buffered_swipe(browser, args.url, errors)
             last_card(browser, args.url, errors)
             startup(browser, args.url, errors)
             assert not errors, errors
