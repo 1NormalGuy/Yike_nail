@@ -57,25 +57,31 @@ export function dataAsset(name: string, revision?: string) {
 export interface DataMeta { revision: string; updatedAt: string | null }
 export type NoteDetails = Pick<Nail, 'noteText' | 'authorName' | 'sourceUrl' | 'createdAt' | 'updatedAt' | 'xhsNoteId'>;
 
-function readResponse<T>(response: Response, url: string): Promise<T> {
-  if (!response.ok) throw new Error('加载失败');
-  if (import.meta.env.PROD && !__STUDIO__ && 'caches' in window && !navigator.serviceWorker?.controller) {
+async function fetchData(name: string, signal?: AbortSignal, priority?: RequestPriority, revision?: string) {
+  const url = dataAsset(name, revision);
+  // The worker can claim the page while an earlier, uncontrolled request is in flight.
+  const cacheDirectly = import.meta.env.PROD && !__STUDIO__ && 'caches' in window && !navigator.serviceWorker?.controller;
+  const response = await fetch(url, { signal, cache: revision ? 'force-cache' : 'no-cache', priority });
+  if (cacheDirectly && response.ok) {
     const copy = response.clone();
-    void caches.open('yike-browse-data').then(cache => cache.put(url, copy)).catch(() => {});
+    await caches.open('yike-browse-data').then(cache => cache.put(url, copy)).catch(() => {});
   }
+  return response;
+}
+
+function readResponse<T>(response: Response): Promise<T> {
+  if (!response.ok) throw new Error('加载失败');
   return response.json() as Promise<T>;
 }
 
-export async function readData<T>(name: string, signal?: AbortSignal, priority?: RequestPriority, revision?: string): Promise<T> {
-  const url = dataAsset(name, revision);
-  return readResponse<T>(await fetch(url, { signal, cache: revision ? 'force-cache' : 'no-cache', priority }), url);
+export async function readData<T>(name: string, signal?: AbortSignal, priority?: RequestPriority, revision?: string) {
+  return readResponse<T>(await fetchData(name, signal, priority, revision));
 }
 
 export async function readOptionalData<T>(name: string, signal?: AbortSignal, priority?: RequestPriority, revision?: string): Promise<T | undefined> {
-  const url = dataAsset(name, revision);
-  const response = await fetch(url, { signal, cache: revision ? 'force-cache' : 'no-cache', priority });
+  const response = await fetchData(name, signal, priority, revision);
   if (response.status === 404) return undefined;
-  return readResponse<T>(response, url);
+  return readResponse<T>(response);
 }
 
 export function noteDetailsShard(nailId: string) {

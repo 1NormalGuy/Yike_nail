@@ -6,6 +6,22 @@ from urllib.parse import parse_qs, urljoin, urlsplit
 from playwright.sync_api import expect, sync_playwright
 
 
+def wait_for_cache(page, cache_name, *, url=None, path=None, present=True):
+    return page.evaluate(
+        """async ({ cacheName, url, path, present }) => {
+            const cache = await caches.open(cacheName);
+            const deadline = performance.now() + 15_000;
+            do {
+                const hit = (await cache.keys()).find(request => url ? request.url === url : request.url.includes(path));
+                if (Boolean(hit) === present) return hit?.url ?? null;
+                await new Promise(resolve => setTimeout(resolve, 100));
+            } while (performance.now() < deadline);
+            throw new Error(`Cache entry did not ${present ? 'appear' : 'clear'}: ${url || path}`);
+        }""",
+        {"cacheName": cache_name, "url": url, "path": path, "present": present},
+    )
+
+
 def check_pwa(base):
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
@@ -17,10 +33,30 @@ def check_pwa(base):
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.on("request", lambda request: requests.append(request.url))
         page.on("response", lambda response: responses.append((response.url, response.from_service_worker, response.status)))
+        page.add_init_script("""(() => {
+            if (sessionStorage.getItem('yike-test-delayed-worker')) return;
+            sessionStorage.setItem('yike-test-delayed-worker', '1');
+            const register = navigator.serviceWorker.register.bind(navigator.serviceWorker);
+            const holdWorker = new Promise(resolve => { window.releaseWorker = resolve; });
+            navigator.serviceWorker.register = (...args) => holdWorker.then(() => register(...args));
+            const fetchOriginal = window.fetch.bind(window);
+            const holdCatalog = new Promise(resolve => { window.releaseCatalog = resolve; });
+            window.catalogRequests = new Set();
+            window.fetch = (input, options) => {
+                const path = new URL(input instanceof Request ? input.url : input, location.href).pathname;
+                const response = fetchOriginal(input, options);
+                if (!/\\/data\\/(nails-index|taxonomy|vision)\\.json$/.test(path)) return response;
+                window.catalogRequests.add(path);
+                return response.then(result => holdCatalog.then(() => result));
+            };
+        })();""")
 
         page.goto(base)
-        expect(page.get_by_role("main", name="随心选")).to_have_attribute("data-catalog-ready", "true")
+        page.wait_for_function("() => window.catalogRequests.size === 3")
+        page.evaluate("window.releaseWorker()")
         page.wait_for_function("() => Boolean(navigator.serviceWorker.controller)")
+        page.evaluate("window.releaseCatalog()")
+        expect(page.get_by_role("main", name="随心选")).to_have_attribute("data-catalog-ready", "true")
         card = page.locator('.swipe-card[data-position="0"]')
         photo = card.get_attribute("data-photo")
         image_url = card.locator(".swipe-picture img").evaluate("image => image.src")
@@ -33,18 +69,17 @@ def check_pwa(base):
         index = context.request.get(urljoin(base, index_path)).json()["items"]
         assert index and all(not {"sourceUrl", "noteText", "authorName"} & entry.keys() for entry in index)
         for name in ("nails-index", "taxonomy", "vision"):
-            assert urljoin(base, f"data/{name}.json?v={revision}") in requests, requests
+            url = urljoin(base, f"data/{name}.json?v={revision}")
+            assert url in requests, requests
+            wait_for_cache(page, "yike-browse-data", url=url)
         assert not any("/data/nails.json" in url or "/data/notes-detail/" in url for url in requests), requests
 
         card.locator(".swipe-like").click()
         wish_key = page.wait_for_function("""photo => JSON.parse(localStorage.getItem('yike-photo-wishes-v2') || '[]')
             .map(JSON.parse).find(([, image]) => image === photo)""", arg=photo).json_value()
         note_id, _ = wish_key
-        page.wait_for_function("url => caches.open('yike-wishlist-media').then(cache => cache.match(url).then(Boolean))",
-                               arg=image_url)
-        shard_url = page.wait_for_function("""revision => caches.open('yike-browse-data').then(cache =>
-            cache.keys().then(keys => keys.find(request => request.url.includes(`/notes-detail/${revision}/`))?.url))""",
-                                          arg=revision).json_value()
+        wait_for_cache(page, "yike-wishlist-media", url=image_url)
+        shard_url = wait_for_cache(page, "yike-browse-data", path=f"/notes-detail/{revision}/")
         note = context.request.get(shard_url).json()[note_id]
         assert note["sourceUrl"].startswith("https://") and {"noteText", "authorName"}.issubset(note)
 
@@ -70,8 +105,7 @@ def check_pwa(base):
         detail.get_by_role("button", name="关闭", exact=True).click()
         wish.locator(".card-heart").click()
         expect(wish).to_have_count(0)
-        page.wait_for_function("url => caches.open('yike-wishlist-media').then(cache => cache.match(url).then(hit => !hit))",
-                               arg=image_url)
+        wait_for_cache(page, "yike-wishlist-media", url=image_url, present=False)
 
         page.goto(urljoin(base, "?mode=gallery&nail=deleted-invalid-id&photo=removed"))
         expect(page.get_by_text("该款式可能已下架或被移除")).to_be_visible()
