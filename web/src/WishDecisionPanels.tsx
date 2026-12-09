@@ -54,7 +54,7 @@ export function WishTournament({ photos, onClose, onPin }: { photos: WishPhoto[]
     });
   }
 
-  return <Dialog title="30 秒二选一" className="wish-tool-dialog wish-compare-dialog" onClose={onClose} onEdgeBack={onClose}>
+  return <Dialog title="30 秒二选一" className="wish-compare-dialog" onClose={onClose} onEdgeBack={onClose}>
     <header className="wish-dialog-heading">
       <h2>30 秒二选一</h2>
       <CloseButton onClose={onClose} />

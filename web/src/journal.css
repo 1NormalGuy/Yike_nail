@@ -11,6 +11,7 @@
 .journal-stamp { border: 1px solid var(--accent-rose); border-radius: var(--radius-xs); color: var(--accent-rose-ink); background: var(--accent-rose-soft); padding: 2px 6px; font-size: 11px; }
 .journal-entry-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .journal-entry-actions .text-button { min-height: 44px; }
+.journal-dialog .journal-delete { color: var(--state-danger); }
 .journal-form, .journal-migrate, .journal-migrate section, .journal-backup-actions { display: grid; justify-items: stretch; gap: 12px; margin-top: 12px; }
 .journal-migrate { gap: 18px; }
 .journal-migrate section { margin: 0; justify-items: start; }

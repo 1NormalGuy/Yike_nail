@@ -17,7 +17,7 @@ import {
 import { ModeDock, ToolBoundary, ToolLoading } from './ui';
 import { syncOfflineWishes } from './offline';
 import type { JournalView } from './Journal';
-import { JOURNAL_CHANGE, newJournalRecord, readJournal, replaceJournal, saveJournalRecord, type JournalRecord } from './journalStore';
+import { deleteJournalRecord, editJournalRecord, JOURNAL_CHANGE, newJournalRecord, readJournal, replaceJournal, saveJournalRecord, type JournalRecord } from './journalStore';
 import type { JournalTransfer } from './journalTransfer';
 import { WISH_PRIORITY_EVENT, WISH_PRIORITY_KEY, type WishDecisionPanel } from './WishDecisions';
 
@@ -529,8 +529,8 @@ export function App({ loadHeadingFont, onStartupReady }: { loadHeadingFont: () =
     }
   }
 
-  async function updateRecord(record: JournalRecord) {
-    await saveJournalRecord(record);
+  async function updateRecord(record: JournalRecord, write = saveJournalRecord) {
+    await write(record);
     setJournal(await readJournal());
     setStored(JOURNAL_CHANGE, Date.now());
   }
@@ -553,9 +553,16 @@ export function App({ loadHeadingFont, onStartupReady }: { loadHeadingFont: () =
   }
 
   async function saveRecord(record: JournalRecord) {
-    await updateRecord(record);
+    await updateRecord(record, editJournalRecord);
     announce('已更新手账记录');
     closeLayer();
+  }
+
+  async function deleteRecord(id: string) {
+    await deleteJournalRecord(id);
+    setJournal(records => records?.filter(record => record.id !== id));
+    setStored(JOURNAL_CHANGE, Date.now());
+    announce('已删除手账记录');
   }
 
   async function makeBackup() {
@@ -649,7 +656,8 @@ export function App({ loadHeadingFont, onStartupReady }: { loadHeadingFont: () =
     {route.journal && journalOpen && <ToolBoundary onClose={closeLayer}>
       <Suspense fallback={<ToolLoading onClose={closeLayer} />}>
         <Journal panel={route.journal} records={journal ?? []} photos={photoIndex}
-          notice={toast} onOpen={openDetail} onClose={closeLayer} onSave={saveRecord} onExport={makeBackup} onImport={restoreBackup}
+          notice={toast} onOpen={openDetail} onClose={closeLayer} onSave={saveRecord} onDelete={deleteRecord}
+          onExport={makeBackup} onImport={restoreBackup}
           onEdit={record => openLayer({ journal: { view: 'record', id: record.id } })} />
       </Suspense>
     </ToolBoundary>}

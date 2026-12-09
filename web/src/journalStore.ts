@@ -64,6 +64,14 @@ async function writeJournal(change: (store: IDBObjectStore) => void) {
 }
 
 export const saveJournalRecord = (record: JournalRecord) => writeJournal(store => store.put(record));
+export const editJournalRecord = (record: JournalRecord) => writeJournal(store => {
+  const existing = store.getKey(record.id);
+  existing.onsuccess = () => {
+    if (existing.result === undefined) store.transaction.abort();
+    else store.put(record);
+  };
+});
+export const deleteJournalRecord = (id: string) => writeJournal(store => store.delete(id));
 export const replaceJournal = (records: JournalRecord[]) => writeJournal(store => {
   store.clear();
   for (const record of records) store.put(record);

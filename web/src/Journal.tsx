@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
 import { Archive, Check, FileUp, ImagePlus } from 'lucide-react';
 import type { Nail, NailImage } from './data';
 import { downloadFile } from './exportFile';
@@ -10,10 +10,11 @@ import './journal.css';
 export type JournalView = { view: 'archive' | 'transfer' } | { view: 'record'; id: string };
 type WishPhoto = { nail: Nail; image: NailImage };
 
-export function Journal({ panel, records, photos, notice, onClose, onOpen, onEdit, onSave, onExport, onImport }: {
+export function Journal({ panel, records, photos, notice, onClose, onOpen, onEdit, onSave, onDelete, onExport, onImport }: {
   panel: JournalView; records: JournalRecord[]; photos: ReadonlyMap<string, WishPhoto>; notice?: ReactNode;
   onClose: () => void; onOpen: (nail: Nail, image: NailImage) => void; onEdit: (record: JournalRecord) => void;
   onSave: (record: JournalRecord) => Promise<void>;
+  onDelete: (id: string) => Promise<void>;
   onExport: () => Promise<{ code: string; file: Blob }>; onImport: (transfer: JournalTransfer) => Promise<void>;
 }) {
   const record = panel.view === 'record' ? records.find(item => item.id === panel.id) : undefined;
@@ -23,7 +24,7 @@ export function Journal({ panel, records, photos, notice, onClose, onOpen, onEdi
     <h2>{title}</h2>
     {panel.view === 'archive' && (records.length ? <ul className="journal-entries">
       {records.map(item => <ArchiveEntry key={item.id} record={item} photo={photos.get(item.key)}
-        onOpen={onOpen} onEdit={() => onEdit(item)} />)}
+        onOpen={onOpen} onEdit={() => onEdit(item)} onDelete={() => onDelete(item.id)} />)}
     </ul> : <p className="journal-empty"><Archive size={22} aria-hidden="true" /> 想做完成后，可以在收藏卡片上盖章。</p>)}
     {panel.view === 'record' && (record ? <JournalEditor key={record.id} initial={record}
       photo={photos.get(record.key)} onSave={onSave} /> : <p>这条记录已无法载入。</p>)}
@@ -41,10 +42,28 @@ function PersonalPhoto({ photo }: { photo: Blob }) {
   return url && <img className="journal-personal-photo" src={url} alt="本机纪念照" />;
 }
 
-function ArchiveEntry({ record, photo, onOpen, onEdit }: {
+function ArchiveEntry({ record, photo, onOpen, onEdit, onDelete }: {
   record: JournalRecord; photo?: WishPhoto; onOpen: (nail: Nail, image: NailImage) => void; onEdit: () => void;
+  onDelete: () => Promise<void>;
 }) {
   const { date, title, salon, price, rating, note } = record;
+  const [confirm, setConfirm] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [error, setError] = useState('');
+  const confirmationId = useId();
+
+  async function remove() {
+    if (deleting) return;
+    setDeleting(true);
+    setError('');
+    try {
+      await onDelete();
+    } catch {
+      setError('删除失败，请重试。');
+      setDeleting(false);
+    }
+  }
+
   return <li>
     {record.photo ? <PersonalPhoto photo={record.photo} /> : photo && <Photo image={photo.image} alt={title} />}
     <div className="journal-entry-text">
@@ -54,9 +73,23 @@ function ArchiveEntry({ record, photo, onOpen, onEdit }: {
       {(price || rating > 0) && <p>{[price, rating ? `耐看度 ${rating}/5` : ''].filter(Boolean).join(' · ')}</p>}
       {note && <p>{note}</p>}
       <div className="journal-entry-actions">
-        {photo && <button className="text-button" type="button" onClick={() => onOpen(photo.nail, photo.image)}>查看原款</button>}
-        <button className="text-button" type="button" onClick={onEdit}>编辑记录</button>
+        {photo && <button className="text-button" type="button" disabled={deleting}
+          onClick={() => onOpen(photo.nail, photo.image)}>查看原款</button>}
+        <button className="text-button" type="button" disabled={deleting} onClick={onEdit}>编辑记录</button>
+        <button className="text-button journal-delete" type="button" aria-label={`删除记录 ${title}`} aria-expanded={confirm}
+          aria-controls={confirm ? confirmationId : undefined} disabled={deleting}
+          onClick={() => { setConfirm(!confirm); setError(''); }}>删除记录</button>
       </div>
+      {confirm && <div className="journal-confirm" id={confirmationId}>
+        <p>{record.photo ? '删除这条记录和附带的纪念照？' : '删除这条记录？'}</p>
+        <div className="journal-photo-tools">
+          <button className="button" type="button" disabled={deleting}
+            onClick={() => { setConfirm(false); setError(''); }}>取消</button>
+          <button className="button journal-delete" type="button" disabled={deleting}
+            onClick={() => void remove()}>{deleting ? '正在删除…' : '确认删除'}</button>
+        </div>
+        {error && <p role="alert">{error}</p>}
+      </div>}
     </div>
   </li>;
 }

@@ -376,6 +376,17 @@ def journal_transfer(browser, url, errors):
     archive = received.get_by_role("dialog", name="已做过手账")
     expect(archive.get_by_text("在日光下更柔和", exact=True)).to_be_visible()
     assert archive.get_by_role("img", name="本机纪念照").evaluate("image => image.decode().then(() => image.naturalWidth)") > 0
+    remove = archive.get_by_role("button", name=re.compile(r"^删除记录 "))
+    remove.click()
+    expect(archive.get_by_text("删除这条记录和附带的纪念照？")).to_be_visible()
+    archive.get_by_role("button", name="取消", exact=True).click()
+    expect(archive.get_by_role("img", name="本机纪念照")).to_be_visible()
+    remove.click()
+    archive.get_by_role("button", name="确认删除", exact=True).click()
+    expect(archive.get_by_text("想做完成后，可以在收藏卡片上盖章。")).to_be_visible()
+    received.reload()
+    expect(archive.get_by_role("listitem")).to_have_count(0)
+    assert received.evaluate(WISHES) == [keys[1]] and received.evaluate(FEEDBACK) == feedback
     source.close()
     target.close()
 
@@ -657,6 +668,17 @@ def wish_decisions(browser, url, errors):
     compare_entry.click()
     compare = page.get_by_role("dialog", name="30 秒二选一")
     expect(compare).to_be_visible()
+    for width, height in ((390, 844), (320, 568), (1280, 800)):
+        page.set_viewport_size({"width": width, "height": height})
+        frames = compare.locator(".wish-comparison-frame")
+        upper, lower = frames.evaluate_all("frames => frames.map(frame => frame.getBoundingClientRect().toJSON())")
+        assert upper["bottom"] < lower["top"]
+        assert abs(upper["left"] - lower["left"]) < 1 and abs(upper["width"] - lower["width"]) < 1
+        assert min(upper["height"], lower["height"]) >= 100
+        for button in compare.get_by_role("button", name="更想做这张").all():
+            expect(button).to_be_in_viewport(ratio=1)
+        expect(compare.get_by_role("slider", name="同步放大两张图")).to_be_in_viewport(ratio=1)
+    page.set_viewport_size({"width": 390, "height": 844})
     page.go_back()
     expect(compare).to_have_count(0)
     expect(page.get_by_text("没有匹配的想做图片")).to_be_visible()
