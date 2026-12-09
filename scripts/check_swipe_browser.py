@@ -188,6 +188,8 @@ def wishlist_and_recipe(browser, url, errors):
     page.keyboard.press("Z")
     expect_rating(page, first, "dislike", "不喜欢")
     page.keyboard.press("ArrowLeft")
+    expect_rating(page, first, "neutral")
+    page.keyboard.press("ArrowUp")
     expect_rating(page, second, "neutral")
     page.keyboard.press("Backspace")
     expect_rating(page, first, "neutral")
@@ -901,44 +903,8 @@ def detail_tools(browser, url, errors):
     expect(drawer).to_have_count(0)
     expect(counter).to_have_text('5 / 10')
     assert parse_qs(urlsplit(page.url).query)['photo'] == [representative]
-
-    detail.get_by_role('button', name='到店沟通卡', exact=True).click()
-    artist = page.get_by_role('dialog', name='到店美甲师沟通卡')
-    expect(artist.get_by_text('屏幕常亮中')).to_be_visible()
-    expect(artist.locator('dl dt')).to_have_count(4)
-    artist.get_by_label('我的微调').fill('无名指留蝴蝶结')
-    artist.get_by_role('button', name='甲型做短一点', exact=True).click()
-    expect(artist.get_by_label('我的微调')).to_have_value('无名指留蝴蝶结\n甲型做短一点')
-    with page.expect_download() as pending:
-        artist.get_by_role('button', name='保存询价图').click()
-    with pending.value.path().open('rb') as downloaded:
-        header = downloaded.read(24)
-    assert header[:8] == b'\x89PNG\r\n\x1a\n' and int.from_bytes(header[16:20], 'big') == 1080
-    artist.get_by_role('button', name='关闭', exact=True).click()
-    expect(artist).to_have_count(0)
-    assert page.evaluate('window.testWakeLocks.every(lock => lock.released)')
-    detail.get_by_role('button', name='到店沟通卡', exact=True).click()
-    expect(artist.get_by_label('我的微调')).to_have_value('无名指留蝴蝶结\n甲型做短一点')
-    page.go_back()
-    expect(artist).to_have_count(0)
-
-    detail.get_by_role('button', name='肤色试色镜', exact=True).click()
-    trial = page.get_by_role('dialog', name='肤色与双光源试色镜')
-    trial.get_by_role('button', name='小麦肤', exact=True).click()
-    trial.get_by_role('button', name='室内暖光', exact=True).click()
-    expect(trial.get_by_role('img', name='小麦肤 · 室内暖光 · 猫眼试色示意')).to_be_visible()
-    box = trial.locator('.trial-preview').bounding_box()
-    page.mouse.move(box['x'] + box['width'] * .2, box['y'] + 50)
-    page.mouse.down()
-    page.mouse.move(box['x'] + box['width'] * .72, box['y'] + 50, steps=4)
-    page.mouse.up()
-    expect(trial.get_by_role('slider')).to_have_value('72')
-    trial.get_by_role('button', name='开启倾斜追光', exact=True).click()
-    page.evaluate('dispatchEvent(new DeviceOrientationEvent("deviceorientation", {gamma: 24}))')
-    expect(trial.get_by_role('slider')).to_have_value('85')
-    page.go_back()
-    expect(trial).to_have_count(0)
-    expect(counter).to_have_text('5 / 10')
+    expect(detail.get_by_role('button', name='到店沟通卡')).to_have_count(0)
+    expect(detail.get_by_role('button', name='肤色试色镜')).to_have_count(0)
     context.close()
 
 
@@ -1006,18 +972,14 @@ def touch(browser, url, screenshots, errors):
     swipe(20, 145, lead=(16, 0))
     expect_rating(page, second, "dislike", "不喜欢")
     swipe(-132, 4)
-    expect_rating(page, third, "neutral")
-    swipe(0, 145)
     expect_rating(page, second, "neutral")
     swipe(0, 145)
     expect_rating(page, initial, "like", "已喜欢")
     swipe(130, -3)
-    expect_rating(page, second, "neutral")
+    expect_rating(page, initial, "neutral")
     assert page.evaluate(FEEDBACK)["ratings"] == {}
     assert page.evaluate(WISHES) == []
 
-    swipe(0, 145)
-    expect_rating(page, initial, "neutral")
     swipe(-130, 0)
     expect_rating(page, second, "neutral")
     swipe(0, 145)
@@ -1243,6 +1205,94 @@ def startup(browser, url, errors):
     context.close()
 
 
+def upgraded_experiences(browser, url, errors):
+    context = browser.new_context(viewport={"width": 393, "height": 852}, has_touch=True, is_mobile=True,
+                                  accept_downloads=True)
+    page = context.new_page()
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.goto(url + ("&" if urlsplit(url).query else "?") + "mode=gallery")
+    expect(page.locator(".masonry-item").first).to_be_visible()
+
+    # 1. Single-design expansion in gallery (2413 clusters)
+    expand = page.get_by_role("button", name="拆开合集看单款", exact=True)
+    expand.click()
+    assert parse_qs(urlsplit(page.url).query).get("designs") == ["all"]
+    filter_bar = page.get_by_role("group", name="当前筛选条件")
+    expect(filter_bar.get_by_role("status")).to_contain_text("共 2413 款设计")
+    expand.click()
+    assert "designs" not in parse_qs(urlsplit(page.url).query)
+
+    # 2. Hot search pills & recent search history
+    page.get_by_role("button", name="搜索", exact=True).click()
+    page.get_by_role("button", name="果冻腮红", exact=True).click()
+    expect(page.locator(".masonry-item").first).to_be_visible()
+    expect(filter_bar.get_by_role("status")).to_contain_text("共 ")
+    page.get_by_role("button", name="清空搜索", exact=True).click()
+    expect(page.locator(".search-suggestions").get_by_role("button", name="果冻腮红")).to_be_visible()
+    page.get_by_role("button", name="清除最近搜索", exact=True).click()
+    page.get_by_role("button", name="收起搜索", exact=True).click()
+
+    # 3. Detail AI visual caption + similar recommendations + single-click close
+    page.locator(".card-open").first.click()
+    detail = page.locator("dialog[open].detail-dialog")
+    expect(detail).to_be_visible()
+    similar_head = detail.get_by_role("heading", name="相似灵感推荐")
+    similar_head.scroll_into_view_if_needed()
+    expect(similar_head).to_be_visible()
+    expect(detail.locator(".detail-similar-card")).to_have_count(6)
+    target_title = detail.locator(".detail-similar-open").first.inner_text()
+    detail.locator(".detail-similar-open").first.click()
+    expect(detail.locator(".detail-footer h2")).to_have_text(target_title)
+
+    # 4. Verify removed tools are gone and close detail cleanly
+    expect(detail.get_by_role("button", name="到店沟通卡")).to_have_count(0)
+    expect(detail.get_by_role("button", name="肤色试色镜")).to_have_count(0)
+    detail.get_by_role("button", name="关闭", exact=True).click()
+    expect(detail).to_have_count(0)
+
+    # 5. Free pair comparison & A vs B poll image export
+    public = Path(__file__).resolve().parents[1] / "web/public"
+    notes = json.loads((public / "data/nails.json").read_text())["items"]
+    pairs = [(note["id"], note["images"][0]) for note in notes
+             if note["images"] and (public / note["images"][0]["src"]).is_file()][:3]
+    wishes = [json.dumps([note, image.get("imageId") or image["src"]], separators=(",", ":")) for note, image in pairs]
+    page.evaluate(f"localStorage.setItem('yike-photo-wishes-v2', {json.dumps(json.dumps(wishes))})")
+    page.goto(url + ("&" if urlsplit(url).query else "?") + "mode=gallery&wish=1")
+    page.get_by_role("button", name="双款比对", exact=True).click()
+    duel = page.get_by_role("dialog", name="双款自由比对")
+    expect(duel).to_be_visible()
+    with page.expect_download() as download:
+        duel.get_by_role("button", name="生成闺蜜帮选图", exact=True).click()
+    png = download.value.path().read_bytes()
+    assert png.startswith(b"\x89PNG\r\n\x1a\n") and len(png) > 1_000
+    duel.get_by_role("button", name="关闭", exact=True).click()
+
+    # 6. Feed cancel-rating bounces in place while positive/negative classification advances
+    page.goto(url)
+    expect(page.get_by_role("main", name="随心选")).to_have_attribute("data-catalog-ready", "true")
+    expect(page.locator(TOP + " .swipe-angle-button")).to_have_count(0)
+    expect(page.locator(TOP + " .swipe-media button")).to_have_count(1)
+    swipe = touch_drag(context, page)
+    first_card = current(page)
+    swipe(0, -145)
+    second_card = advance(page, first_card)
+    swipe(130, 0)
+    third_card = advance(page, second_card)
+    swipe(0, 145)
+    expect_rating(page, second_card, "like", "已喜欢")
+    swipe(130, 0)
+    expect_rating(page, second_card, "neutral")
+    swipe(-130, 0)
+    expect_rating(page, third_card, "neutral")
+    swipe(0, 145)
+    expect_rating(page, second_card, "dislike", "不喜欢")
+    swipe(-130, 0)
+    expect_rating(page, second_card, "neutral")
+    swipe(130, 0)
+    expect_rating(page, third_card, "neutral")
+    context.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--url", default="http://127.0.0.1:5173/")
@@ -1267,6 +1317,7 @@ def main():
             buffered_swipe(browser, args.url, errors)
             last_card(browser, args.url, errors)
             startup(browser, args.url, errors)
+            upgraded_experiences(browser, args.url, errors)
             assert not errors, errors
     print("Passed: feed, gallery, detail, scenario and persona, wishlist decisions, in-store tools, and journal transfer.")
 

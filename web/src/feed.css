@@ -62,5 +62,23 @@
   .feed-home .swipe-stack[data-sliding] .swipe-card { transition-duration: 180ms; }
 }
 @media (pointer: coarse) and (prefers-reduced-motion: no-preference) {
-  .feed-home .swipe-stack[data-sliding] .swipe-card { transition-duration: 120ms; }
+  .feed-home .swipe-stack[data-sliding="advance"] .swipe-card { transition-duration: 120ms; }
 }
+
+.swipe-tags .swipe-reason-pill {
+  background: var(--accent-rose-soft);
+  color: var(--accent-rose-ink);
+  font-weight: 600;
+}
+
+.swipe-opinions .swipe-back {
+  display: none;
+  min-width: 40px;
+  min-height: 40px;
+  width: 40px;
+  height: 40px;
+  align-self: center;
+  color: var(--ink-secondary);
+}
+.swipe-opinions .swipe-back:hover:not(:disabled) { background: #eaded4; color: var(--ink-primary); }
+@media (hover: hover) and (pointer: fine) { .swipe-opinions .swipe-back { display: inline-flex; } }

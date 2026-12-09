@@ -1,5 +1,5 @@
 import { memo, useCallback, useState, type CSSProperties } from 'react';
-import { Heart, Images, Play, X } from 'lucide-react';
+import { Heart, Images, Play, Undo2, X } from 'lucide-react';
 import { feedPhotoAsset, imageId, photoAsset, wishedByStudio, type NailImage } from './data';
 import { VISION_VOCAB, type ClusterCard, type RatedAction, type VisionVocab } from './recommend';
 import type { CardRating } from './swipe';
@@ -25,10 +25,11 @@ function FeedPhoto({ image, alt, active, source, onSettled }: {
 }
 
 export const FeedCard = memo(function FeedCard({ card, position, rating, vocab = VISION_VOCAB, style, dragging, stamp, onOpen, onRate,
-  catalogReady, loadPhoto, onPhotoSettled }: {
+  onStepBack, canStepBack, matchReason, catalogReady, loadPhoto, onPhotoSettled }: {
   card: ClusterCard; position: -1 | 0 | 1 | 'buffer'; rating: CardRating; vocab?: VisionVocab; style?: CSSProperties; dragging?: boolean;
   stamp?: { action: RatedAction; cancel: boolean; opacity: number }; onOpen?: () => void;
-  onRate?: (action: RatedAction) => void;
+  onRate?: (action: RatedAction) => void; onStepBack?: () => void; canStepBack?: boolean;
+  matchReason?: string;
   catalogReady: boolean; loadPhoto: boolean; onPhotoSettled: (source: string, state: 'loaded' | 'failed') => void;
 }) {
   const { nail, vision } = card;
@@ -64,12 +65,15 @@ export const FeedCard = memo(function FeedCard({ card, position, rating, vocab =
       <div className="swipe-caption-copy">
         {active ? <h2><button type="button" onClick={onOpen}>{nail.title}</button></h2> : <h2>{nail.title}</h2>}
         {vision?.cap && <p>{vision.cap}</p>}
-        {(tags.some(Boolean) || wishedByStudio(nail, card.image)) && <div className="swipe-tags">
+        {(matchReason || tags.some(Boolean) || wishedByStudio(nail, card.image)) && <div className="swipe-tags">
+          {matchReason && <span className="swipe-reason-pill">{matchReason}</span>}
           {wishedByStudio(nail, card.image) && <span className="studio-pick">馆主推荐</span>}
           {[...new Set(tags.filter(Boolean))].map(tag => <span key={tag}>{tag}</span>)}
         </div>}
       </div>
       {active && <div className="swipe-opinions">
+        {onStepBack && <button type="button" className="icon-button swipe-back" aria-label="上一张" title="上一张"
+          disabled={!canStepBack} onClick={onStepBack}><Undo2 size={16} /></button>}
         <button type="button" className="icon-button swipe-dislike" aria-label="不喜欢" title="不喜欢"
           aria-pressed={rating === 'dislike'} onClick={() => onRate?.('dislike')}><X size={17} /></button>
         <button type="button" className="icon-button swipe-like" aria-label="喜欢" title="喜欢" aria-pressed={rating === 'like'}

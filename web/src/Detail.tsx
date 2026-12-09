@@ -1,19 +1,17 @@
 import { lazy, Suspense, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Grid2X2, Maximize2, Minimize2, Play, Share2, Sparkles, SquarePen } from 'lucide-react';
-import { dimensions, imageId, wishKey, type Dimension, type Nail, type NailImage } from './data';
+import { Grid2X2, Maximize2, Minimize2, Play, Share2, Sparkles } from 'lucide-react';
+import { dimensions, feedPhotoAsset, imageId, photoAsset, type Dimension, type Nail, type NailImage } from './data';
 import type { DetailPanel } from './DetailFeatures';
 import { useDetailZoom } from './detailZoom';
-import { colorSwatches, photoPalette, readPhotoVision } from './photoVision';
-import { buildClusterCandidates, type VisionIndex } from './recommend';
-import { Arrow, CloseButton, Dialog, Palette, Photo, SourceLink, Thumbnails, ToolBoundary, ToolLoading, WishButton } from './ui';
+import { photoPalette, readPhotoVision } from './photoVision';
+import { buildClusterCandidates, similarClusters, type VisionIndex } from './recommend';
+import { Arrow, CloseButton, Dialog, Palette, Photo, SourceLink, Thumbnails, ToolBoundary, ToolLoading, warmPhoto, WishButton } from './ui';
 import './detail.css';
 
 export type DetailTag = { label: string; dimension?: Dimension | 'colors' };
 export type { DetailPanel } from './DetailFeatures';
 
 const DesignDrawer = lazy(() => import('./DetailFeatures').then(module => ({ default: module.DesignDrawer })));
-const NailArtistCard = lazy(() => import('./DetailFeatures').then(module => ({ default: module.NailArtistCard })));
-const NailTryOn = lazy(() => import('./DetailFeatures').then(module => ({ default: module.NailTryOn })));
 
 function NotePreview({ text }: { text: string }) {
   const id = useId();
@@ -43,11 +41,14 @@ function NotePreview({ text }: { text: string }) {
   </div>;
 }
 
-export function Detail({ nail, startImage, vision, loadingAlbum, onRetryAlbum, loadingNote, onRetryNote,
-  isWished, onClose, onWish, onPlay, onTag, onImageChange, notice, panel: activePanel, onPanelChange }: {
+export function Detail({ nail, startImage, vision, libraryItems, loadingAlbum, onRetryAlbum, loadingNote, onRetryNote,
+  isWished, isPhotoWished, onClose, onWish, onWishPhoto, onSelectSimilar, onPlay, onTag, onImageChange, notice, panel: activePanel, onPanelChange }: {
   nail: Nail; startImage: NailImage; isWished: (image: NailImage) => boolean;
-  vision?: VisionIndex; loadingAlbum: boolean; onRetryAlbum?: () => void; loadingNote?: boolean; onRetryNote?: () => void;
-  onClose: () => void; onWish: (image: NailImage) => void; onPlay?: (image: NailImage) => void;
+  isPhotoWished?: (nail: Nail, image: NailImage) => boolean;
+  vision?: VisionIndex; libraryItems?: Nail[]; loadingAlbum: boolean; onRetryAlbum?: () => void; loadingNote?: boolean; onRetryNote?: () => void;
+  onClose: () => void; onWish: (image: NailImage) => void; onWishPhoto?: (nail: Nail, image: NailImage) => void;
+  onSelectSimilar?: (nail: Nail, image: NailImage) => void;
+  onPlay?: (image: NailImage) => void;
   onTag?: (tag: DetailTag) => void; onImageChange: (image: NailImage) => void; notice?: ReactNode;
   panel?: DetailPanel; onPanelChange: (panel?: DetailPanel, selected?: NailImage) => void;
 }) {
@@ -78,6 +79,14 @@ export function Detail({ nail, startImage, vision, loadingAlbum, onRetryAlbum, l
     }, 220);
     return () => { active = false; window.clearTimeout(timer); };
   }, []);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    for (const offset of [2, -2]) {
+      const target = nail.images[index + offset];
+      if (target) warmPhoto(photoAsset(target));
+    }
+  }, [hydrated, index, nail.images]);
 
   useEffect(() => () => window.clearTimeout(imageChange.current?.timer), []);
 
@@ -215,8 +224,15 @@ export function Detail({ nail, startImage, vision, loadingAlbum, onRetryAlbum, l
     labels?.luster.length && `光泽 ${labels.luster.join('、')}`,
   ].filter(Boolean).join(' · ');
   const note = nail.noteText?.replace(/#[^#\s]+\[话题\]#?/g, '').trim();
-  const catEye = (labels?.luster ?? nail.taxonomy.styles).some(label => label.includes('猫眼'));
-  const polish = colorSwatches[labels?.colors[0] ?? ''] || palette[0] || image.dominantColor || '#bf8b92';
+  const similar = useMemo(() => {
+    if (!hydrated || !onSelectSimilar || !libraryItems || libraryItems.length < 2) return [];
+    const allCandidates = buildClusterCandidates(libraryItems, vision);
+    const currentId = imageId(image);
+    const anchor = allCandidates.find(card => card.nail.id === nail.id && card.allImageIds.includes(currentId))
+      ?? buildClusterCandidates([{ ...nail, images: [image] }], vision)[0];
+    if (!anchor) return [];
+    return similarClusters(anchor, allCandidates, 6);
+  }, [hydrated, image, libraryItems, nail, onSelectSimilar, vision]);
   const ZoomIcon = isZoomed ? Minimize2 : Maximize2;
   const { x, y, scale, origin } = zoom.view;
   const imageTransform = origin ? `scale(${scale})` : `translate3d(${x}px, ${y}px, 0) scale(${scale})`;
@@ -241,6 +257,8 @@ export function Detail({ nail, startImage, vision, loadingAlbum, onRetryAlbum, l
             {nail.images.map((photo, step) => {
               const selected = step === index;
               const showPhoto = selected || (hydrated && Math.abs(step - index) === 1);
+              const previewUrl = feedPhotoAsset(photo);
+              const fullUrl = photoAsset(photo);
               return <button type="button" className="zoom-frame" key={photo.src} tabIndex={selected ? 0 : -1}
                 aria-hidden={!selected} data-zoomed={selected && isZoomed}
                 aria-label={`${selected && isZoomed ? '退出放大' : '放大美甲图片'}，第 ${step + 1} 张`}
@@ -248,7 +266,8 @@ export function Detail({ nail, startImage, vision, loadingAlbum, onRetryAlbum, l
                 onClick={selected ? zoom.frameClick : undefined}>
                 <div className="zoom-image" data-tracking={selected && zoom.tracking}
                   style={selected ? { transform: imageTransform, transformOrigin: origin } : undefined}>
-                  {showPhoto && <Photo image={photo} alt={`${nail.title}，第 ${step + 1} 张`} eager priority={selected ? 'high' : 'low'} />}
+                  {showPhoto && <Photo image={photo} alt={`${nail.title}，第 ${step + 1} 张`} eager
+                    underlay={previewUrl !== fullUrl ? previewUrl : undefined} priority={selected ? 'high' : 'low'} />}
                 </div>
               </button>;
             })}
@@ -279,13 +298,11 @@ export function Detail({ nail, startImage, vision, loadingAlbum, onRetryAlbum, l
       </div>
       <footer className="detail-footer">
         <h2>{nail.title}</h2>
-        <div className="detail-feature-actions" aria-label="款式工具">
-          <button type="button" className="button" onClick={() => openPanel('artist')}><SquarePen size={16} aria-hidden="true" />到店沟通卡</button>
-          <button type="button" className="button" onClick={() => openPanel('try-on')}><Sparkles size={16} aria-hidden="true" />肤色试色镜</button>
-          {designs.length > 1 && <button type="button" className="button" onClick={() => openPanel('designs')}>
+        {designs.length > 1 && <div className="detail-feature-actions" aria-label="款式工具">
+          <button type="button" className="button" onClick={() => openPanel('designs')}>
             <Grid2X2 size={16} aria-hidden="true" />平铺本帖全部 {designs.length} 款不同设计
-          </button>}
-        </div>
+          </button>
+        </div>}
         <div className="detail-follow-ups">
           {onPlay && <button type="button" className="button" onClick={() => onPlay(image)}><Play size={16} />找相似风格继续刷</button>}
           <SourceLink href={nail.sourceUrl} />
@@ -293,7 +310,8 @@ export function Detail({ nail, startImage, vision, loadingAlbum, onRetryAlbum, l
         {tags.size > 0 && <ul className="detail-tags" aria-label="款式标签">{Array.from(tags.values(), tag => <li key={tag.label}>
           {onTag ? <button type="button" className="pill" onClick={() => { flushImageChange(); onTag(tag); }}>{tag.label}</button> : tag.label}
         </li>)}</ul>}
-        {(colorDescription || palette.length > 0) && <div className="detail-palette">
+        {(labels?.caption || colorDescription || palette.length > 0) && <div className="detail-palette">
+          {labels?.caption && <p className="detail-visual-caption"><Sparkles size={14} aria-hidden="true" /><span>{labels.caption}</span></p>}
           {colorDescription && <p className="detail-color-description">{colorDescription}</p>}
           {palette.length > 0 && <Palette colors={palette} interactive />}
         </div>}
@@ -301,6 +319,38 @@ export function Detail({ nail, startImage, vision, loadingAlbum, onRetryAlbum, l
           <button type="button" className="text-button" onClick={onRetryNote}>重试</button>
         </div> : loadingNote && <p className="detail-note detail-album-status" role="status">正在加载正文…</p>}
         {note && <NotePreview text={note} />}
+        {similar.length > 0 && <section className="detail-similar" aria-label="相似灵感推荐">
+          <div className="detail-similar-head">
+            <h3>相似灵感推荐</h3>
+            {onPlay && <button type="button" className="text-button" onClick={() => onPlay(image)}>在随心选连刷</button>}
+          </div>
+          <ul className="detail-similar-grid">
+            {similar.map(card => {
+              const cardLabels = readPhotoVision(card.image, vision);
+              const badge = cardLabels?.usable
+                ? [cardLabels.colors[0], cardLabels.luster[0] || cardLabels.craft[0]].filter(Boolean).join(' · ')
+                : card.nail.taxonomy.styles[0];
+              return <li key={card.clusterKey} className="detail-similar-card">
+                <div className="detail-similar-visual">
+                  <Photo image={card.image} preferPreview alt={card.nail.title} priority="low" />
+                  {onWishPhoto && isPhotoWished && <WishButton className="card-heart"
+                    wished={isPhotoWished(card.nail, card.image)} target={card.nail.title}
+                    onClick={() => onWishPhoto(card.nail, card.image)} />}
+                </div>
+                <div className="detail-similar-caption">
+                  <button type="button" className="detail-similar-open" aria-label={`查看相似款式 · ${card.nail.title}`}
+                    onClick={() => {
+                      carousel.current?.closest('.dialog-inner')?.scrollTo({ top: 0 });
+                      onSelectSimilar?.(card.nail, card.image);
+                    }}>
+                    {card.nail.title}
+                  </button>
+                  {badge && <span className="detail-similar-badge">{badge}</span>}
+                </div>
+              </li>;
+            })}
+          </ul>
+        </section>}
       </footer>
     </article>
   </Dialog>
@@ -308,9 +358,6 @@ export function Detail({ nail, startImage, vision, loadingAlbum, onRetryAlbum, l
       <Suspense fallback={<ToolLoading onClose={() => onPanelChange()} />}>
         {activePanel === 'designs' && <DesignDrawer nail={nail} cards={designs} current={image} loading={loadingAlbum}
           onClose={() => onPanelChange()} onChoose={showDesign} isWished={isWished} onWish={onWish} notice={notice} />}
-        {activePanel === 'artist' && <NailArtistCard key={wishKey(nail, image)} nail={nail} image={image} visual={labels} palette={palette}
-          onClose={() => onPanelChange()} />}
-        {activePanel === 'try-on' && <NailTryOn color={polish} catEye={catEye} onClose={() => onPanelChange()} />}
       </Suspense>
     </ToolBoundary>}
   </>;

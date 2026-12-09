@@ -1,6 +1,21 @@
-import { Component, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { Component, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { ArrowUp, Check, ChevronLeft, ChevronRight, ExternalLink, Heart, ImageOff, LayoutGrid, PanelsTopLeft, RotateCw, Sparkles, X } from 'lucide-react';
-import { asset, dimensions, photoAsset, toggleValue, type Catalog, type Dimension, type NailImage, type Taxonomy } from './data';
+import { asset, dimensions, feedPhotoAsset, photoAsset, toggleValue, type Catalog, type Dimension, type NailImage, type Taxonomy } from './data';
+
+const WARM_POOL_LIMIT = 6;
+const warmedUrls = new Set<string>();
+const warmRing: HTMLImageElement[] = [];
+
+export function warmPhoto(url: string) {
+  if (!url || warmedUrls.has(url) || typeof Image === 'undefined') return;
+  warmedUrls.add(url);
+  if (warmedUrls.size > 200) warmedUrls.clear();
+  const img = new Image();
+  img.decoding = 'async';
+  img.src = url;
+  warmRing.push(img);
+  if (warmRing.length > WARM_POOL_LIMIT) warmRing.shift();
+}
 
 export function Brand({ studio = false, href = './', onHome }: { studio?: boolean; href?: string; onHome?: () => void }) {
   return <a className="brand" href={href} onClick={onHome && (event => {
@@ -116,25 +131,56 @@ export function Palette({ colors, interactive = false }: { colors: string[]; int
   </div>;
 }
 
-export function Photo({ image, src = photoAsset(image), alt, eager = false, className = '', predecode = false, priority, onSettled }: {
+export function Photo({ image, src, preferPreview = false, underlay, alt, eager = false, className = '', predecode = false, priority, onSettled }: {
   image: NailImage; alt: string; eager?: boolean; className?: string; predecode?: boolean;
-  src?: string;
+  src?: string; preferPreview?: boolean; underlay?: string;
   priority?: 'high' | 'low'; onSettled?: (status: 'loaded' | 'failed') => void;
 }) {
+  const full = src ?? photoAsset(image);
+  const preview = preferPreview ? feedPhotoAsset(image) : full;
+  const [fallback, setFallback] = useState(false);
+  const activeSrc = fallback || !preferPreview ? full : preview;
   const [state, setState] = useState<'loading' | 'loaded' | 'failed'>('loading');
+  const [instant, setInstant] = useState(false);
+  const imgRef = useRef<HTMLImageElement>(null);
+
+  useLayoutEffect(() => {
+    const img = imgRef.current;
+    if (!img || !img.complete || img.naturalWidth <= 0) return;
+    setInstant(true);
+    setState('loaded');
+  }, [activeSrc]);
+
   useEffect(() => {
     if (state !== 'loading') onSettled?.(state);
   }, [state, onSettled]);
-  return <div className={`photo ${state} ${className}`}
-    style={{ '--photo-ratio': image.width / image.height, '--photo-color': image.dominantColor } as CSSProperties}>
+
+  const photoStyle: CSSProperties = {
+    '--photo-ratio': image.width / image.height,
+    '--photo-color': image.dominantColor,
+    ...(underlay && state === 'loading' ? { backgroundImage: `url("${underlay}")` } : undefined),
+  } as CSSProperties;
+
+  return <div className={`photo ${state}${instant ? ' instant' : ''} ${className}`} style={photoStyle}>
     {state === 'failed'
       ? <span role="img" aria-label={`${alt}，图片加载失败`} className="photo-error"><ImageOff size={22} /></span>
-      : <img src={src} alt={alt} width={image.width} height={image.height}
+      : <img ref={imgRef} key={activeSrc} src={activeSrc} alt={alt} width={image.width} height={image.height}
           loading={eager ? 'eager' : 'lazy'} decoding="async" fetchPriority={priority}
           onLoad={event => {
-            if (predecode && event.currentTarget.decode) void event.currentTarget.decode().finally(() => setState('loaded')).catch(() => {});
-            else setState('loaded');
-          }} onError={() => setState('failed')} />}
+            const target = event.currentTarget;
+            if ((predecode || !eager) && target.decode) {
+              void target.decode().finally(() => setState('loaded')).catch(() => {});
+            } else {
+              setState('loaded');
+            }
+          }} onError={() => {
+            if (!fallback && activeSrc !== full) {
+              setFallback(true);
+              setState('loading');
+            } else {
+              setState('failed');
+            }
+          }} />}
   </div>;
 }
 
@@ -220,7 +266,7 @@ export function Thumbnails({ images, index, hydrated, onChoose }: {
     {images.map((image, position) => <button type="button" key={image.src} className="thumb"
       aria-label={`第 ${position + 1} 张图`} aria-pressed={position === index} onClick={() => onChoose(position)}>
       {hydrated && (Math.abs(position - index) <= 5 || nearby.has(position))
-        ? <Photo image={image} alt="" priority="low" /> : <span className="thumb-placeholder" aria-hidden="true" />}
+        ? <Photo image={image} preferPreview alt="" priority="low" /> : <span className="thumb-placeholder" aria-hidden="true" />}
     </button>)}
   </div>;
 }

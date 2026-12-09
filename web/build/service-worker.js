@@ -2,7 +2,7 @@ const shell = 'yike-shell-__SHELL_REVISION__';
 const data = 'yike-browse-data';
 const wishlist = 'yike-wishlist-media';
 const feedMedia = 'yike-feed-previews';
-const feedCacheLimit = 80;
+const feedCacheLimit = 240;
 const files = __SHELL_FILES__;
 const scripts = __SHELL_SCRIPTS__;
 const optional = __OPTIONAL_FILES__;
@@ -61,9 +61,16 @@ function serveFeedPreview(event) {
   const response = cachePromise.then(async cache => {
     const hit = await cache?.match(request, { ignoreVary: true }).catch(() => undefined);
     if (hit) return hit;
-    const fresh = await fetch(request);
-    if (cache && fresh.ok) downloaded = fresh.clone();
-    return fresh;
+    try {
+      const fresh = await fetch(request);
+      if (cache && fresh.ok) downloaded = fresh.clone();
+      return fresh;
+    } catch {
+      const originalUrl = request.url.replace(/\/media\/feed\/[^/]+\//, '/media/nails/');
+      const saved = await cached(wishlist, originalUrl).catch(() => undefined);
+      if (saved) return saved;
+      return Response.error();
+    }
   });
   event.respondWith(response);
   event.waitUntil(response.then(async () => {

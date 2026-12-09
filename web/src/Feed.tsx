@@ -6,7 +6,7 @@ import { FeedCard } from './FeedCard';
 import { useFeedMedia } from './feedMedia';
 import { feedScenarios, scenarioCandidates, type FeedScenario } from './feedScenarios';
 import { colorSwatches } from './photoVision';
-import { buildClusterCandidates, similarClusters, tasteRecipe, topTasteMatches, VISION_VOCAB, type ClusterCard, type RatedAction, type VisionIndex } from './recommend';
+import { buildClusterCandidates, explainCardMatch, similarClusters, tasteRecipe, topTasteMatches, VISION_VOCAB, type ClusterCard, type RatedAction, type VisionIndex } from './recommend';
 import {
   emptySwipeFeedback, emptySwipeQueue, indexPhotos, initializeSwipe, packSwipeBatch, previewNext, ratingFor,
   readSwipeQueue, reconcileSwipeQueue, SWIPE_ENTRY_KEY, SWIPE_QUEUE_KEY, tasteFromFeedback,
@@ -29,7 +29,8 @@ const AXIS_DOMINANCE = 1.55;
 const SWIPE_EDGE = 20;
 const WHEEL_IDLE_MS = 140;
 const WHEEL_THRESHOLD = 28;
-const LOOKAHEAD = 8;
+const LOOKAHEAD = 12;
+const BACKBUFFER = 6;
 
 export interface FeedStart { nailId: string; imageId: string; token: number; similar?: boolean }
 export interface FeedSession { queue?: SwipeQueue; ahead?: string[] }
@@ -75,6 +76,8 @@ interface WheelGesture {
   dy: number;
   axis?: Axis;
   stepped: boolean;
+  lastAbsDy: number;
+  decayed: boolean;
 }
 
 const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
@@ -123,6 +126,7 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
   const [pending, setPending] = useState<PendingStep>();
   const [recipeOpen, setRecipeOpen] = useState(false);
   const [wishPulse, setWishPulse] = useState(0);
+  const [similarTail, setSimilarTail] = useState<string[]>([]);
   const [hint, setHint] = useState(() => getStored(HINT_KEY, false) ? 3 : getStored(HINT_PROGRESS_KEY, 0));
   const [announcement, setAnnouncement] = useState('');
   const [edgeMessage, setEdgeMessage] = useState('');
@@ -134,11 +138,16 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
   const suppressClick = useRef(false);
   const animating = useRef(false);
   const flight = useRef<Animation>(undefined);
+  const bounce = useRef<Animation>(undefined);
   const animationTimer = useRef<number | undefined>(undefined);
   const edgeTimer = useRef<number | undefined>(undefined);
   const shownAt = useRef(0);
   const currentKey = queue.keys[queue.currentIndex];
   const current = cards.get(currentKey);
+  function ratingAt(key: string) {
+    return scenario ? scenarioRatings[key] ?? 'neutral' : ratingFor(feedback, key);
+  }
+  const currentRating = ratingAt(currentKey);
   const auraColor = current?.image.dominantColor;
   useLayoutEffect(() => {
     const surface = aura.current;
@@ -181,9 +190,14 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
     return [...history, ...(previews.length ? previews : !history.length && upcoming ? [upcoming] : [])].slice(0, LOOKAHEAD);
   }, [queue.currentIndex, queue.keys, cards, previews, upcoming]);
   const mediaCards = useMemo(() => {
-    const before = queue.currentIndex >= 2 ? cards.get(queue.keys[queue.currentIndex - 2]) : undefined;
-    return [...new Map([current, upcoming, previous, ...forward, before].flatMap(card =>
-      card ? [[wishKey(card.nail, card.image), card] as const] : [])).values()];
+    const historyBack: ClusterCard[] = [];
+    for (let offset = 1; offset <= BACKBUFFER; offset++) {
+      if (queue.currentIndex - offset < 0) break;
+      const card = cards.get(queue.keys[queue.currentIndex - offset]);
+      if (card) historyBack.push(card);
+    }
+    return [...new Map([current, upcoming, previous, ...forward.slice(0, 4), ...historyBack, ...forward.slice(4)]
+      .flatMap(card => card ? [[wishKey(card.nail, card.image), card] as const] : [])).values()];
   }, [cards, current, forward, previous, queue.currentIndex, queue.keys, upcoming]);
   const mediaSources = useMemo(() => mediaCards.map(card => feedPhotoAsset(card.image)), [mediaCards]);
   const activeSource = current && feedPhotoAsset(current.image);
@@ -202,7 +216,7 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
       const staged = previews.length ? previews : !nextKey && upcoming ? [upcoming] : [];
       const keys = staged.map(card => wishKey(card.nail, card.image));
       const projected: SwipeQueue = { ...queue, keys: [...queue.keys, ...keys], currentIndex: queue.keys.length + keys.length - 1 };
-      while (keys.length < needed && keys.length < staged.length + 3) {
+      while (keys.length < needed && keys.length < staged.length + 5) {
         const next = previewNext(projected, scopedCandidates, cards, profile, feedback);
         if (!next) break;
         const key = wishKey(next.nail, next.image);
@@ -271,9 +285,13 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
           const prefix = keys.slice(0, currentIndex).filter(key => !recommended.has(key));
           const tail = keys.slice(currentIndex + 1).filter(key => !recommended.has(key));
           next = { ...next, keys: [...prefix, key, ...recommendations, ...tail], currentIndex: prefix.length };
+          setSimilarTail(recommendations);
           session.ahead = [];
           setPreviewKeys([]);
-        } else next = { ...next, keys, currentIndex };
+        } else {
+          setSimilarTail([]);
+          next = { ...next, keys, currentIndex };
+        }
       }
       next = { ...next, startToken: start.token };
     }
@@ -289,12 +307,15 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
     if (next !== queue || !session.queue) showQueue(next);
   }, [items, cards, catalogReady, start?.token, feedback, motion?.phase, scenario]);
 
-  useLayoutEffect(() => { shownAt.current = performance.now(); }, [currentKey]);
+  useLayoutEffect(() => {
+    shownAt.current = performance.now();
+  }, [currentKey]);
 
   useEffect(() => () => {
     window.clearTimeout(animationTimer.current);
     window.clearTimeout(edgeTimer.current);
     flight.current?.cancel();
+    bounce.current?.cancel();
   }, []);
 
   useEffect(() => {
@@ -362,7 +383,8 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
 
     const currentIndex = from.currentIndex + 1;
     const keys = [...from.keys];
-    keys.splice(currentIndex, 0, wishKey(next.nail, next.image));
+    const insertedKey = wishKey(next.nail, next.image);
+    keys.splice(currentIndex, 0, insertedKey);
     setEdgeMessage('');
     setAnnouncement(`已换顺序。${next.nail.title}`);
     if (!scenario) session.ahead = [];
@@ -394,7 +416,8 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
     }
     animating.current = true;
     setMotion(next);
-    const timeout = matchMedia('(pointer: coarse)').matches ? TOUCH_ANIMATION_FALLBACK_MS : ANIMATION_FALLBACK_MS;
+    const timeout = next.phase === 'advance' && matchMedia('(pointer: coarse)').matches
+      ? TOUCH_ANIMATION_FALLBACK_MS : ANIMATION_FALLBACK_MS;
     animationTimer.current = window.setTimeout(() => finishAnimation(next), timeout);
   }
 
@@ -494,14 +517,19 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
       : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? feedHome.current?.clientHeight ?? window.innerHeight : 1;
     if (!event.deltaX && !event.deltaY) return;
 
+    const deltaY = event.deltaY * unit;
     let active = wheelGesture.current;
-    if (!active || event.timeStamp - active.time > WHEEL_IDLE_MS) {
-      active = { time: event.timeStamp, dx: 0, dy: 0, stepped: false };
+    const reversed = Boolean(active?.stepped && active.dy && deltaY && Math.sign(deltaY) !== Math.sign(active.dy) && Math.abs(deltaY) >= 16);
+    const reTriggered = Boolean(active?.stepped && active.decayed && Math.abs(deltaY) > Math.max(26, active.lastAbsDy * 2.2));
+    if (!active || event.timeStamp - active.time > WHEEL_IDLE_MS || (!animating.current && (reversed || reTriggered))) {
+      active = { time: event.timeStamp, dx: 0, dy: 0, stepped: false, lastAbsDy: 0, decayed: false };
       wheelGesture.current = active;
     }
+    if (active.stepped && Math.abs(deltaY) < active.lastAbsDy * 0.7 && Math.abs(deltaY) < 20) active.decayed = true;
+    active.lastAbsDy = Math.abs(deltaY);
     active.time = event.timeStamp;
     active.dx += event.deltaX * unit;
-    active.dy += event.deltaY * unit;
+    active.dy += deltaY;
     if (!active.axis && Math.hypot(active.dx, active.dy) >= TAP_SLOP) active.axis = dominantAxis(active.dx, active.dy);
     if (active.axis !== 'y') return;
     event.preventDefault();
@@ -564,8 +592,17 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
     navigator.vibrate?.(10);
   }
 
-  function ratingAt(key: string) {
-    return scenario ? scenarioRatings[key] ?? 'neutral' : ratingFor(feedback, key);
+  function bounceCurrentCard(direction: Direction) {
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const card = feedHome.current?.querySelector<HTMLElement>('.swipe-card[data-position="0"]');
+    if (!card) return;
+    bounce.current?.cancel();
+    bounce.current = card.animate([
+      { transform: 'translate3d(0, 0, 0) rotate(0deg)' },
+      { transform: `translate3d(${direction * 22}px, 0, 0) rotate(${direction * 1.6}deg)`, offset: 0.38 },
+      { transform: `translate3d(${direction * -4}px, 0, 0) rotate(${direction * -0.3}deg)`, offset: 0.76 },
+      { transform: 'translate3d(0, 0, 0) rotate(0deg)' },
+    ], { duration: 220, easing: 'cubic-bezier(.22, .78, .35, 1)' });
   }
 
   function rate(action: RatedAction, preferred?: ClusterCard) {
@@ -592,7 +629,16 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
       setWishPulse(value => value + 1);
       if (!wishes.includes(currentKey)) celebrateLike(current);
     }
-    step(1, { direction: action === 'like' ? 1 : -1, message }, preferred);
+    const direction: Direction = action === 'like' ? 1 : -1;
+    if (result === 'neutral') {
+      window.clearTimeout(edgeTimer.current);
+      setEdgeMessage('');
+      setAnnouncement(message);
+      if (drag) returnCard();
+      else bounceCurrentCard(direction);
+      return;
+    }
+    step(1, { direction, message }, preferred);
   }
 
   const handleKey = useEffectEvent((event: KeyboardEvent) => {
@@ -661,7 +707,12 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
     if (!active.preview || active.previewOffset !== offset) active.preview = readyNeighbor(offset);
     active.previewOffset = offset;
     const atEdge = active.axis === 'y' && !active.preview;
-    const delta = active.axis === 'x' ? dx : dy;
+    let delta = active.axis === 'x' ? dx : dy;
+    const cancelingDrag = active.axis === 'x' && (dx >= 0 ? 'like' : 'dislike') === currentRating;
+    const cancelKnee = active.horizontalThreshold * 0.65;
+    if (cancelingDrag && Math.abs(dx) > cancelKnee) {
+      delta = Math.sign(dx) * (cancelKnee + (Math.abs(dx) - cancelKnee) * 0.42);
+    }
     setMotion({ phase: 'drag', axis: active.axis, delta: atEdge ? clamp(delta * 0.22, -30, 30) : delta,
       touch: { cross: clamp(dy * 0.18, -42, 42), pivot: active.pivot },
       preview: { card: active.preview, offset } });
@@ -738,7 +789,8 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
         };
       }
       if (position === 1) {
-        const reveal = motion.phase === 'advance' ? 1 : clamp(Math.abs(delta) / 140, 0, 1);
+        const canceling = drag ? (drag.delta >= 0 ? 'like' : 'dislike') === currentRating : false;
+        const reveal = motion.phase === 'advance' ? 1 : canceling ? 0 : clamp(Math.abs(delta) / 140, 0, 1);
         return { transform: `scale(${0.97 + reveal * 0.03})`, opacity: 0.86 + reveal * 0.14 };
       }
     }
@@ -748,7 +800,6 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
     return { transform: `translate3d(0,calc(${relative * 100}% + ${relative * CARD_GAP + delta}px),0)` };
   }
 
-  const currentRating = ratingAt(currentKey);
   const swipeAction: RatedAction | undefined = drag?.axis === 'x' && Math.abs(drag.delta) > 20
     ? drag.delta > 0 ? 'like' : 'dislike'
     : undefined;
@@ -823,10 +874,18 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
           {mountedCards.map(([position, card]) => {
             if (!card) return null;
             const key = wishKey(card.nail, card.image);
+            const reason = position === 0 ? explainCardMatch(card, profile, vocab, {
+              scenarioLabel: scenario?.label,
+              similar: similarTail.includes(key),
+              explore: !scenario && queue.exploreBoostSteps > 0,
+            }) : undefined;
             return <FeedCard key={key} card={card} position={position} vocab={vocab}
               rating={position === 'buffer' ? 'neutral' : ratingAt(key)}
               stamp={position === 0 ? stamp : undefined} style={position === 'buffer' ? undefined : cardStyle(position)}
               dragging={position === 'buffer' ? undefined : Boolean(drag)}
+              matchReason={reason}
+              onStepBack={position === 0 ? () => step(-1) : undefined}
+              canStepBack={position === 0 ? Boolean(previous) && !animating.current && !pending : false}
               onOpen={position === 0 ? open : undefined} onRate={position === 0 ? rate : undefined} catalogReady={catalogReady}
               loadPhoto={media.has(feedPhotoAsset(card.image))} onPhotoSettled={settlePhoto} />;
           })}

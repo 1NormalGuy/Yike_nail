@@ -43,10 +43,11 @@ export interface Filters {
   colors: string[];
   q: string;
   wish: boolean;
+  expand?: boolean;
 }
 
 export const emptyTaxonomy = (): Taxonomy => ({ styles: [], shapes: [], moods: [] });
-export const emptyFilters = (): Filters => ({ taxonomy: emptyTaxonomy(), colors: [], q: '', wish: false });
+export const emptyFilters = (): Filters => ({ taxonomy: emptyTaxonomy(), colors: [], q: '', wish: false, expand: false });
 
 export function asset(path: string) {
   return `${import.meta.env.BASE_URL}${path}`;
@@ -117,7 +118,13 @@ export function setStored(key: string, value: unknown) {
 export function filtersFromUrl(params: URLSearchParams): Filters {
   const taxonomy = emptyTaxonomy();
   for (const key of dimensions) taxonomy[key] = [...new Set(params.getAll(key).filter(Boolean))];
-  return { taxonomy, colors: [...new Set(params.getAll('colors').filter(Boolean))], q: params.get('q') ?? '', wish: params.get('wish') === '1' };
+  return {
+    taxonomy,
+    colors: [...new Set(params.getAll('colors').filter(Boolean))],
+    q: params.get('q') ?? '',
+    wish: params.get('wish') === '1',
+    expand: params.get('designs') === 'all',
+  };
 }
 
 export function writeFilters(params: URLSearchParams, filters: Filters) {
@@ -131,6 +138,8 @@ export function writeFilters(params: URLSearchParams, filters: Filters) {
   else params.delete('q');
   if (filters.wish) params.set('wish', '1');
   else params.delete('wish');
+  if (filters.expand && !filters.wish) params.set('designs', 'all');
+  else params.delete('designs');
 }
 
 export function matchesNail(nail: Nail, filters: Filters, photoTerms: string[] = []) {

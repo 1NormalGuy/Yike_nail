@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import { Download, RotateCcw, Shuffle } from 'lucide-react';
+import { Download, RotateCcw, Share2, Shuffle } from 'lucide-react';
 import { photoAsset, wishKey } from './data';
 import type { DetailTag } from './Detail';
-import { canvasImage, downloadFile } from './exportFile';
+import { canvasImage, canShareImageFile, downloadFile, shareImageFile } from './exportFile';
 import { colorSwatches } from './photoVision';
 import { tasteRecipe, type ClusterCard, type TasteProfileState, type TasteRecipe, type VisionVocab } from './recommend';
 import { Photo, Swatch } from './ui';
@@ -111,6 +111,71 @@ async function savePersona(persona: ReturnType<typeof makePersona>, picks: Clust
   downloadFile(await canvasImage(canvas), 'Yike-Nail-审美手账.png');
 }
 
+async function renderPersonaBlob(persona: ReturnType<typeof makePersona>, picks: ClusterCard[]) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 840;
+  canvas.height = picks.length ? 920 : 480;
+  const context = canvas.getContext('2d');
+  if (!context) throw new Error('无法保存审美手账');
+  const photos = await Promise.all(picks.map(async ({ image }) => {
+    const photo = new Image();
+    photo.src = photoAsset(image);
+    await photo.decode();
+    return photo;
+  }));
+  await document.fonts?.load('600 42px "Noto Serif SC"', persona.title);
+  context.fillStyle = '#fbf6f1';
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.strokeStyle = '#e8d6cb';
+  context.lineWidth = 2;
+  context.strokeRect(24, 24, canvas.width - 48, canvas.height - 48);
+  context.fillStyle = '#8e4953';
+  context.font = '600 23px sans-serif';
+  context.fillText('Yike Nail  ·  我的审美手账', 60, 83);
+  context.fillStyle = '#352b26';
+  context.font = '600 42px "Noto Serif SC", serif';
+  context.fillText(persona.title, 60, 158, 720);
+  context.fillStyle = '#5a4941';
+  context.font = '27px sans-serif';
+  printLines(context, persona.text, 60, 216, 720, 40, 2);
+  context.font = '22px sans-serif';
+  context.fillText(persona.paletteLabel, 60, 295);
+  persona.swatches.forEach((color, i) => {
+    const x = 60 + i * 236;
+    const gloss = context.createLinearGradient(x, 320, x + 145, 365);
+    gloss.addColorStop(0, colorSwatches[color]);
+    gloss.addColorStop(0.45, '#fffdfb');
+    gloss.addColorStop(0.63, colorSwatches[color]);
+    context.fillStyle = gloss;
+    context.beginPath();
+    context.roundRect(x, 316, 141, 45, 18);
+    context.fill();
+    context.font = '22px sans-serif';
+    context.fillStyle = '#5a4941';
+    context.fillText(color, x, 398);
+  });
+  if (photos.length) {
+    context.font = '600 34px "Noto Serif SC", serif';
+    context.fillStyle = '#352b26';
+    context.fillText(`还没遇见的 ${photos.length} 款灵感`, 60, 483);
+  }
+  for (const [index, photo] of photos.entries()) {
+    const x = 60 + index * 244;
+    const y = 519;
+    const width = 232;
+    const height = 270;
+    const scale = Math.min(width / photo.naturalWidth, height / photo.naturalHeight);
+    context.fillStyle = '#f3e8df';
+    context.fillRect(x, y, width, height);
+    context.drawImage(photo, x + (width - photo.naturalWidth * scale) / 2, y + (height - photo.naturalHeight * scale) / 2,
+      photo.naturalWidth * scale, photo.naturalHeight * scale);
+    context.font = '22px sans-serif';
+    context.fillStyle = '#5a4941';
+    printLines(context, picks[index].nail.title, x, y + 35 + height, width, 31, 2);
+  }
+  return canvasImage(canvas);
+}
+
 export default function FeedRecipe({ profile, vocab, picks, onClose, onExplore, onReset, onTag, onPick }: {
   profile: TasteProfileState; vocab: VisionVocab; picks: ClusterCard[]; onClose: () => void; onExplore: () => void;
   onReset: () => void; onTag: (tag: DetailTag) => void; onPick: (card: ClusterCard) => void;
@@ -128,13 +193,21 @@ export default function FeedRecipe({ profile, vocab, picks, onClose, onExplore, 
     : vocab.shape.includes(label) ? 'shapes'
     : vocab.luster.includes(label) || vocab.craft.includes(label) ? 'styles' : undefined });
 
-  async function save() {
+  async function save(share = false) {
     setSaving(true);
     setSaveMessage('');
     try {
+      if (share) {
+        const blob = await renderPersonaBlob(persona, picks);
+        if (await shareImageFile(blob, 'Yike-Nail-审美手账.png', `${persona.title} · 我的审美手账`)) {
+          setSaveMessage('已打开分享面板');
+          return;
+        }
+      }
       await savePersona(persona, picks);
       setSaveMessage('手账图片已生成');
-    } catch {
+    } catch (error) {
+      if (error instanceof Error && error.name === 'AbortError') return;
       setSaveMessage('手账保存失败，请重试');
     } finally {
       setSaving(false);
@@ -160,14 +233,17 @@ export default function FeedRecipe({ profile, vocab, picks, onClose, onExplore, 
             <h4>还没遇见的 {picks.length} 款灵感</h4>
             <ul>{picks.map(card => <li key={wishKey(card.nail, card.image)}>
               <button className="taste-persona-pick" type="button" onClick={() => { onClose(); onPick(card); }}>
-                <Photo image={card.image} alt="" /> <span>{card.nail.title}</span>
+                <Photo image={card.image} preferPreview alt="" /> <span>{card.nail.title}</span>
               </button>
             </li>)}</ul>
           </div>}
           <div className="taste-persona-save">
-            <button type="button" className="text-button" disabled={saving} onClick={() => void save()}>
+            <button type="button" className="text-button" disabled={saving} onClick={() => void save(false)}>
               <Download size={16} />{saving ? '正在生成图片…' : '保存手账图片'}
             </button>
+            {canShareImageFile() && <button type="button" className="text-button" disabled={saving} onClick={() => void save(true)}>
+              <Share2 size={15} />分享手账
+            </button>}
             <p role="status">{saveMessage}</p>
           </div>
         </section>

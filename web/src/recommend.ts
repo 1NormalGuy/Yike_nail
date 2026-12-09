@@ -302,6 +302,7 @@ export function similarClusters(anchor: ClusterCard, candidates: ClusterCard[], 
 }
 
 const vectorsByCatalog = new WeakMap<ClusterCard[], Map<string, Float32Array>>();
+const cachedCandidates = new WeakMap<Nail[], Map<VisionIndex | undefined, ClusterCard[]>>();
 
 function catalogVectors(candidates: ClusterCard[]) {
   const existing = vectorsByCatalog.get(candidates);
@@ -313,6 +314,10 @@ function catalogVectors(candidates: ClusterCard[]) {
 
 export function buildClusterCandidates(items: Nail[], visionIndex?: VisionIndex) {
   const useVision = visionIndex?.version === 1 && visionIndex.items && visionIndex.vocab ? visionIndex : undefined;
+  if (items.length > 1) {
+    const hit = cachedCandidates.get(items)?.get(useVision);
+    if (hit) return hit;
+  }
   const df = new Float32Array(FEATURE_NAMES.length);
   let imageCount = 0;
   const grouped: { nail: Nail; clusterKey: string; members: EncodedImage[] }[] = [];
@@ -341,7 +346,7 @@ export function buildClusterCandidates(items: Nail[], visionIndex?: VisionIndex)
     for (const [clusterKey, members] of perNote) grouped.push({ nail, clusterKey, members });
   }
   const idf = df.map(count => Math.log1p(imageCount / (1 + count)));
-  return grouped.map(({ nail, clusterKey, members }): ClusterCard => {
+  const result = grouped.map(({ nail, clusterKey, members }): ClusterCard => {
     const representative = members.find(member => member.vision?.rep) ?? members[0];
     const meanVec = new Float32Array(FEATURE_NAMES.length);
     for (const member of members) encodeImage(member.tags, member.colorScale, member.vision?.s === 2, idf, meanVec);
@@ -354,6 +359,12 @@ export function buildClusterCandidates(items: Nail[], visionIndex?: VisionIndex)
       allImageIds: members.map(member => imageId(member.image)), meanVec, rawUnitVec,
     };
   });
+  if (items.length > 1) {
+    let byVision = cachedCandidates.get(items);
+    if (!byVision) cachedCandidates.set(items, byVision = new Map());
+    byVision.set(useVision, result);
+  }
+  return result;
 }
 
 export function emptyTasteProfile(): TasteProfileState {
@@ -590,4 +601,37 @@ export function topTasteMatches(candidates: ClusterCard[], profile: TasteProfile
     if (matches.length === 3) break;
   }
   return matches;
+}
+
+export function explainCardMatch(
+  card: ClusterCard,
+  profile: TasteProfileState | undefined,
+  vocab: VisionVocab = VISION_VOCAB,
+  context?: { scenarioLabel?: string; explore?: boolean; similar?: boolean },
+): string | undefined {
+  if (context?.scenarioLabel) return `${context.scenarioLabel}灵感`;
+  if (context?.similar) return '相似风格推荐';
+  if (context?.explore) return '探索不同风格';
+  if (!profile || profile.effectiveSteps < 4) return undefined;
+  const candidateLabels = new Set<string>();
+  if (card.vision) {
+    if (card.vision.pc > 0) candidateLabels.add(vocab.colors[card.vision.pc]);
+    if (card.vision.sc > 0) candidateLabels.add(vocab.colors[card.vision.sc]);
+    if (vocab.shape[card.vision.ns]) candidateLabels.add(vocab.shape[card.vision.ns]);
+    for (const index of card.vision.lf) if (vocab.luster[index]) candidateLabels.add(vocab.luster[index]);
+    for (const index of card.vision.cr) if (vocab.craft[index]) candidateLabels.add(vocab.craft[index]);
+  } else {
+    for (const label of [...card.nail.taxonomy.styles, ...card.nail.taxonomy.shapes]) candidateLabels.add(label);
+  }
+  const scored: Array<{ label: string; score: number }> = [];
+  for (let i = 0; i < FEATURE_NAMES.length; i++) {
+    const mu = profile.posteriors[FEATURE_NAMES[i]]?.mu ?? 0;
+    if (mu <= 0.14 || card.meanVec[i] <= 0) continue;
+    const label = FEATURE_NAMES[i].split(':')[1];
+    if (!candidateLabels.has(label)) continue;
+    scored.push({ label, score: mu * CHANNEL_WEIGHTS[i] * card.meanVec[i] });
+  }
+  scored.sort((a, b) => b.score - a.score);
+  const matched = [...new Set(scored.map(item => item.label))].slice(0, 2);
+  return matched.length ? `契合偏爱 · ${matched.join(' · ')}` : undefined;
 }

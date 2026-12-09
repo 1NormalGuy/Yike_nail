@@ -15,7 +15,8 @@ Object.defineProperty(globalThis, 'localStorage', {
 try {
   const engine = await server.ssrLoadModule('/src/recommend.ts');
   const swipe = await server.ssrLoadModule('/src/swipe.ts');
-  const { wishKey } = await server.ssrLoadModule('/src/data.ts');
+  const search = await server.ssrLoadModule('/src/gallerySearch.ts');
+  const { emptyFilters, wishKey } = await server.ssrLoadModule('/src/data.ts');
   const images = ['front', 'side', 'another', 'poster', 'new'].map((imageId, index) => ({
     imageId, src: `media/nail/${index}.webp`, dominantColor: '#f4ddcc', width: 600, height: 800,
   }));
@@ -103,7 +104,20 @@ try {
   assert.deepEqual(swipe.tasteFromFeedback(migrated.feedback, photos).posteriors, legacy.posteriors);
   assert.deepEqual(swipe.reconcileSwipeQueue(migrated.queue, new Map([[second, candidates[1]]])).keys, [second]);
   assert.equal(swipe.reconcileSwipeQueue(migrated.queue, new Map([[second, candidates[1]]])).currentIndex, 0);
-  console.log('Recommendation and swipe checks passed: clustering, replay, rating changes, wish ownership and migration.');
+
+  assert.deepEqual(search.tokenizeNailQuery('果冻腮红').map(group => group[0]), ['果冻', '腮红']);
+  assert.deepEqual(search.tokenizeNailQuery('冰透蝴蝶结').map(group => group[0]), ['冰透', '蝴蝶结']);
+  assert.deepEqual(search.tokenizeNailQuery('奶茶猫眼').map(group => group[0]), ['奶茶', '猫眼']);
+  assert.deepEqual(search.tokenizeNailQuery('白法式').map(group => group[0]), ['白', '法式']);
+  assert.deepEqual(search.tokenizeNailQuery('琥珀法式').map(group => group[0]), ['琥珀', '法式']);
+  const index = search.buildGalleryIndex([nail], vision);
+  assert.equal(search.galleryMatches(index, emptyFilters(), new Set()).length, 1);
+  assert.equal(search.galleryMatches(index, { ...emptyFilters(), expand: true }, new Set()).length, 3);
+  const reasonProfile = engine.emptyTasteProfile();
+  for (let round = 0; round < 4; round++) engine.commitSwipe(reasonProfile, candidates[0], 'like', 1800, []);
+  const reason = engine.explainCardMatch(candidates[0], reasonProfile, engine.VISION_VOCAB);
+  assert.ok(reason?.startsWith('契合偏爱 · '), reason);
+  console.log('Recommendation, domain search, and swipe checks passed: clustering, replay, rating changes, wish ownership and migration.');
 } finally {
   delete globalThis.localStorage;
   await server.close();

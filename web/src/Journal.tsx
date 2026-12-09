@@ -65,7 +65,7 @@ function ArchiveEntry({ record, photo, onOpen, onEdit, onDelete }: {
   }
 
   return <li>
-    {record.photo ? <PersonalPhoto photo={record.photo} /> : photo && <Photo image={photo.image} alt={title} />}
+    {record.photo ? <PersonalPhoto photo={record.photo} /> : photo && <Photo image={photo.image} preferPreview alt={title} />}
     <div className="journal-entry-text">
       <time className="journal-stamp" dateTime={date}>{date.slice(0, 7).replace('-', ' 年 ')} 月 · 已做过</time>
       <h3>{title}</h3>
@@ -114,7 +114,7 @@ function JournalEditor({ initial, photo, onSave }: {
     }
   }}>
     <div className="journal-summary">
-      {draft.photo ? <PersonalPhoto photo={draft.photo} /> : photo && <Photo image={photo.image} alt="" />}
+      {draft.photo ? <PersonalPhoto photo={draft.photo} /> : photo && <Photo image={photo.image} preferPreview alt="" />}
       <strong>{draft.title}</strong>
     </div>
     <div className="journal-form-grid">

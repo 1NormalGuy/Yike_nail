@@ -90,7 +90,12 @@ export function readSwipeFeedback() {
 export function readSwipeQueue() {
   const saved = getStored<SwipeQueue | undefined>(SWIPE_QUEUE_KEY, undefined);
   if (saved?.version === 1 && Array.isArray(saved.keys) && saved.keys.every(key => typeof key === 'string')
-    && Number.isSafeInteger(saved.currentIndex) && Number.isSafeInteger(saved.exploreBoostSteps)) return saved;
+    && Number.isSafeInteger(saved.currentIndex) && Number.isSafeInteger(saved.exploreBoostSteps)) {
+    const { version, keys, currentIndex, exploreBoostSteps, startToken } = saved;
+    return startToken === undefined
+      ? { version, keys, currentIndex, exploreBoostSteps }
+      : { version, keys, currentIndex, exploreBoostSteps, startToken };
+  }
   return undefined;
 }
 

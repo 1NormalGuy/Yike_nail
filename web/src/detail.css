@@ -54,7 +54,84 @@
 .detail-dialog .detail-follow-ups .button svg { margin-inline-start: 2px; }
 .detail-dialog .detail-tags li { padding: 0; background: none; }
 .detail-dialog .detail-tags li .pill { padding-inline: 10px; }
+.detail-dialog .detail-visual-caption {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-bottom: 6px;
+  color: var(--ink-primary);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.detail-dialog .detail-visual-caption svg {
+  flex: 0 0 auto;
+  margin-top: 3px;
+  color: var(--accent-rose);
+}
 .detail-dialog .detail-color-description { margin-bottom: 8px; color: var(--ink-secondary); font-size: 13px; }
+.detail-dialog .detail-similar {
+  flex: 0 0 100%;
+  min-width: 0;
+  margin-top: 8px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.detail-dialog .detail-similar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.detail-dialog .detail-similar-head h3 { font-size: 15px; }
+.detail-dialog .detail-similar-head .text-button { min-height: 36px; font-size: 13px; }
+.detail-dialog .detail-similar-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.detail-dialog .detail-similar-card {
+  position: relative;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line);
+  background: var(--bg-canvas);
+  overflow: hidden;
+  transition: transform 200ms var(--ease), box-shadow 200ms var(--ease);
+}
+@media (hover: hover) {
+  .detail-dialog .detail-similar-card:hover { transform: translateY(-2px); box-shadow: var(--shadow); }
+}
+.detail-dialog .detail-similar-visual { position: relative; }
+.detail-dialog .detail-similar-visual .photo { aspect-ratio: 4 / 5; }
+.detail-dialog .detail-similar-caption {
+  display: grid;
+  gap: 4px;
+  padding: 8px 9px 10px;
+}
+.detail-dialog .detail-similar-open {
+  text-align: left;
+  font-weight: 600;
+  font-size: 12px;
+  line-height: 1.4;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.detail-dialog .detail-similar-open::after { content: ""; position: absolute; inset: 0; z-index: 1; }
+.detail-dialog .detail-similar-badge {
+  color: var(--ink-muted);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (min-width: 640px) {
+  .detail-dialog .detail-similar-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+}
 
 .detail-dialog .detail-share-link {
   display: grid;

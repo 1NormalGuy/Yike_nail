@@ -1,19 +1,33 @@
 import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { flushSync } from 'react-dom';
-import { ChevronUp, Crown, Images, Play, Search, SlidersHorizontal, Stamp, X } from 'lucide-react';
+import { ChevronUp, Crown, Images, Layers, Play, Search, SlidersHorizontal, Stamp, X } from 'lucide-react';
 import {
-  dimensions, emptyFilters, emptyTaxonomy, imageId, toggleValue, wishedByStudio,
+  dimensions, emptyFilters, emptyTaxonomy, getStored, imageId, photoAsset, setStored, toggleValue, wishedByStudio,
   type Catalog, type Filters, type Library, type Nail, type NailImage,
 } from './data';
 import { buildGalleryIndex, extendGalleryCatalog, galleryMatches } from './gallerySearch';
 import { colorSwatches, photoPalette, type PhotoVision } from './photoVision';
 import type { VisionIndex } from './recommend';
-import { BrowseHeader, CloseButton, Dialog, EmptyArt, Palette, Photo, SourceLink, Swatch, TagOptions, WishButton } from './ui';
+import { BrowseHeader, CloseButton, Dialog, EmptyArt, Palette, Photo, SourceLink, Swatch, TagOptions, warmPhoto, WishButton } from './ui';
 import { useWishPriority, WishDecisions, type WishDecisionPanel } from './WishDecisions';
 import './gallery.css';
 
 const FIRST_CARD_KEY = 'yike-gallery-first-card';
+const RECENT_SEARCHES_KEY = 'yike-recent-searches-v1';
 const PAGE_SIZE = 30;
+const HOT_SEARCHES: ReadonlyArray<{ label: string; color?: string }> = [
+  { label: '裸粉猫眼', color: colorSwatches.裸粉豆沙 },
+  { label: '果冻腮红', color: colorSwatches.蜜桃腮红 },
+  { label: '法式短甲', color: colorSwatches.奶白米杏 },
+  { label: '冰透蝴蝶结', color: colorSwatches.冰透原色 },
+  { label: '酒红显白', color: colorSwatches.酒红车厘子 },
+  { label: '焦糖美拉德', color: colorSwatches.焦糖美拉德 },
+];
+
+function readRecentSearches() {
+  const stored = getStored<unknown>(RECENT_SEARCHES_KEY, []);
+  return Array.isArray(stored) ? stored.filter((value): value is string => typeof value === 'string').slice(0, 6) : [];
+}
 
 export interface GalleryListState {
   scroll: number;
@@ -27,7 +41,7 @@ export interface GalleryHandle {
 }
 
 export function newGalleryOrder(previousCard?: string) {
-  const order = { seed: Math.floor(Math.random() * 0x1_0000_0000), previousCard: previousCard ?? '' };
+  const order = { seed: Math.floor(Math.random() * 0x1_0000_0000), previousCard: previousCard ?? '', shuffled: previousCard !== undefined };
   if (previousCard !== undefined) return order;
   try {
     order.previousCard = sessionStorage.getItem(FIRST_CARD_KEY) ?? '';
@@ -46,8 +60,8 @@ function shuffleRank(key: string, seed: number, previousFirst: string) {
   return Math.imul(hash ^ (hash >>> 16), 0x85ebca6b) >>> 0;
 }
 
-function NailCard({ nail, image, visual, wished, priority, onWish, onOpen, onRecord, eager, showSource, observeCard }: {
-  nail: Nail; image: NailImage; wished: boolean; onWish: () => void; onOpen: () => void; eager: boolean; showSource: boolean;
+function NailCard({ nail, image, visual, wished, priority, onWish, onOpen, onRecord, eager, highPriority, showSource, observeCard }: {
+  nail: Nail; image: NailImage; wished: boolean; onWish: () => void; onOpen: () => void; eager: boolean; highPriority: boolean; showSource: boolean;
   priority?: boolean; onRecord?: () => void;
   visual?: PhotoVision; observeCard: (element: HTMLDivElement | null) => void | (() => void);
 }) {
@@ -55,10 +69,13 @@ function NailCard({ nail, image, visual, wished, priority, onWish, onOpen, onRec
     (visual?.usable && visual.shape) || nail.taxonomy.shapes[0] || nail.taxonomy.moods[0]].filter(Boolean);
   const position = nail.images.indexOf(image) + 1;
   const palette = photoPalette(nail, image, visual);
+  const warmFull = () => warmPhoto(photoAsset(image));
   return <article className="masonry-item" data-photo={imageId(image)} data-wish-priority={priority || undefined}>
-    <div className="nail-card" ref={observeCard}>
+    <div className="nail-card" ref={observeCard}
+      onPointerEnter={event => { if (event.pointerType === 'mouse') warmFull(); }}
+      onTouchStart={warmFull}>
       <div className="card-visual">
-        <Photo key={image.src} image={image} alt={nail.title} eager={eager} />
+        <Photo key={image.src} image={image} preferPreview alt={nail.title} eager={eager} priority={highPriority ? 'high' : undefined} />
         {nail.sourceType === 'video_cover' ? <span className="image-count"><Play size={12} /> 视频封面</span>
           : nail.images.length > 1 && <span className="image-count mono"><Images size={13} /> {position}/{nail.images.length}</span>}
         {wishedByStudio(nail, image) && <span className="image-count card-curator">馆主推荐</span>}
@@ -90,18 +107,19 @@ function Skeleton() {
   </div>;
 }
 
-type GallerySelection = Pick<Filters, 'taxonomy' | 'colors'>;
+type GallerySelection = Pick<Filters, 'taxonomy' | 'colors' | 'expand'>;
 const filterGroups = ['colors', ...dimensions] as const;
 
-function FilterSheet({ catalog, colorLabels, initial, countMatches, unit, onApply, onClose }: {
-  catalog: Catalog; colorLabels: string[]; initial: GallerySelection; countMatches: (draft: GallerySelection) => number;
-  unit: string; onApply: (draft: GallerySelection) => void; onClose: () => void;
+function FilterSheet({ catalog, colorLabels, initial, countMatches, unit, wish, onApply, onClose }: {
+  catalog: Catalog; colorLabels: string[]; initial: Filters; countMatches: (draft: GallerySelection) => number;
+  unit: string; wish: boolean; onApply: (draft: GallerySelection) => void; onClose: () => void;
 }) {
-  const [draft, setDraft] = useState(() => ({ colors: initial.colors, taxonomy: initial.taxonomy }));
+  const [draft, setDraft] = useState(() => ({ colors: initial.colors, taxonomy: initial.taxonomy, expand: Boolean(initial.expand) }));
   const selection = (key: typeof filterGroups[number]) => key === 'colors' ? draft.colors : draft.taxonomy[key];
   const [group, setGroup] = useState<typeof filterGroups[number]>(() => filterGroups.find(key => selection(key).length) ?? 'colors');
-  const hasDraft = filterGroups.some(key => selection(key).length > 0);
+  const hasDraft = filterGroups.some(key => selection(key).length > 0) || (!wish && draft.expand);
   const count = countMatches(draft);
+  const shownUnit = !wish && draft.expand ? '款设计' : unit;
   return <Dialog title="筛选美甲" className="filter-dialog" onClose={onClose} onEdgeBack={onClose}>
     <header className="filter-sheet-header"><h2>筛选</h2><CloseButton onClose={onClose} /></header>
     <div className="filter-groups" role="group" aria-label="筛选类别">
@@ -120,11 +138,15 @@ function FilterSheet({ catalog, colorLabels, initial, countMatches, unit, onAppl
       </div> : <TagOptions catalog={catalog} values={draft.taxonomy} onChange={taxonomy => setDraft({ ...draft, taxonomy })}
         keys={[group]} hideLegends />}
     </div>
+    {!wish && <label className="filter-expand-option">
+      <input type="checkbox" checked={draft.expand} onChange={event => setDraft({ ...draft, expand: event.target.checked })} />
+      <span>拆开合集展示独立单款</span>
+    </label>}
     <footer className="filter-sheet-footer">
       <button type="button" className="text-button" disabled={!hasDraft}
-        onClick={() => setDraft({ taxonomy: emptyTaxonomy(), colors: [] })}>清空筛选</button>
+        onClick={() => setDraft({ taxonomy: emptyTaxonomy(), colors: [], expand: false })}>清空筛选</button>
       <button type="button" className="button primary" disabled={!count} onClick={() => onApply(draft)}>
-        {count ? `查看 ${count} ${unit}结果` : '暂无匹配，试试减少条件'}
+        {count ? `查看 ${count} ${shownUnit}结果` : '暂无匹配，试试减少条件'}
       </button>
     </footer>
   </Dialog>;
@@ -196,6 +218,7 @@ export const Gallery = memo(function Gallery({ data, vision, noteSearch, error, 
   const [filterOpen, setFilterOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(list?.searchOpen ?? false);
   const [draftQuery, setDraftQuery] = useState(filters.q);
+  const [recentSearches, setRecentSearches] = useState(readRecentSearches);
   const [composing, setComposing] = useState(false);
   const [limit, setLimit] = useState(list?.limit ?? PAGE_SIZE);
   const [scrolled, setScrolled] = useState(() => window.scrollY > 8);
@@ -206,6 +229,19 @@ export const Gallery = memo(function Gallery({ data, vision, noteSearch, error, 
   const restored = useRef(false);
   const observeCard = useMasonry();
   const { priority, pin } = useWishPriority();
+
+  const sortByRelevance = !galleryOrder.shuffled
+    && (Boolean(filters.q.trim()) || filters.colors.length > 0 || dimensions.some(group => filters.taxonomy[group].length > 0));
+
+  const recordRecentSearch = useCallback((term: string) => {
+    const trimmed = term.trim();
+    if (!trimmed) return;
+    setRecentSearches(current => {
+      const next = [trimmed, ...current.filter(item => item !== trimmed)].slice(0, 6);
+      setStored(RECENT_SEARCHES_KEY, next);
+      return next;
+    });
+  }, []);
 
   useEffect(() => {
     const update = () => setScrolled(window.scrollY > 8);
@@ -232,11 +268,12 @@ export const Gallery = memo(function Gallery({ data, vision, noteSearch, error, 
   const priorityKey = firstChoice?.key;
   const cards = useMemo(() => galleryMatches(searchIndex, filters, wishes)
     .map(card => {
-      const orderKey = filters.wish ? card.key : card.nail.id;
+      const orderKey = filters.wish || filters.expand ? card.key : card.nail.id;
       return { ...card, orderKey, rank: shuffleRank(orderKey, galleryOrder.seed, galleryOrder.previousCard) };
     })
     .sort((first, second) => Number(second.key === priorityKey) - Number(first.key === priorityKey)
-      || first.rank - second.rank), [searchIndex, filters, wishes, galleryOrder, priorityKey]);
+      || (sortByRelevance ? second.relevance - first.relevance : 0)
+      || first.rank - second.rank), [searchIndex, filters, wishes, galleryOrder, priorityKey, sortByRelevance]);
   const priorityListed = priorityKey !== undefined && cards[0]?.key === priorityKey;
   const firstCard = cards[priorityListed ? 1 : 0]?.orderKey;
   const canShuffle = cards.length - Number(priorityListed) >= 2;
@@ -265,7 +302,7 @@ export const Gallery = memo(function Gallery({ data, vision, noteSearch, error, 
     if (!tail || !('IntersectionObserver' in window)) return;
     const observer = new IntersectionObserver(([entry]) => {
       if (entry.isIntersecting) setLimit(count => count + PAGE_SIZE);
-    }, { rootMargin: '160px' });
+    }, { rootMargin: '900px 0px' });
     observer.observe(tail);
     return () => observer.disconnect();
   }, [limit, cards.length]);
@@ -280,9 +317,12 @@ export const Gallery = memo(function Gallery({ data, vision, noteSearch, error, 
   useEffect(() => {
     const q = draftQuery.trim();
     if (composing || q === filters.q.trim()) return;
-    const timeout = window.setTimeout(() => apply({ ...filters, q }), 200);
+    const timeout = window.setTimeout(() => {
+      if (q) recordRecentSearch(q);
+      apply({ ...filters, q });
+    }, 200);
     return () => window.clearTimeout(timeout);
-  }, [draftQuery, composing, filters, apply]);
+  }, [draftQuery, composing, filters, apply, recordRecentSearch]);
 
   function closeSearch() {
     searchToggle.current?.focus({ preventScroll: true });
@@ -300,12 +340,22 @@ export const Gallery = memo(function Gallery({ data, vision, noteSearch, error, 
   }
 
   const filterCount = dimensions.reduce((count, key) => count + filters.taxonomy[key].length, filters.colors.length);
-  const hasFilters = filterCount > 0 || Boolean(filters.q.trim());
-  const unit = filters.wish ? '张' : '款';
+  const expandActive = !filters.wish && Boolean(filters.expand);
+  const hasFilters = filterCount > 0 || Boolean(filters.q.trim()) || expandActive;
+  const unit = filters.wish ? '张' : expandActive ? '款设计' : '款';
   const clearFilters = () => { setDraftQuery(''); apply({ ...emptyFilters(), wish: filters.wish }); };
   const clearSearch = () => {
     setDraftQuery('');
     if (filters.q) apply({ ...filters, q: '' });
+  };
+  const pickSuggestion = (term: string) => {
+    setDraftQuery(term);
+    recordRecentSearch(term);
+    apply({ ...filters, q: term });
+  };
+  const clearRecentSearches = () => {
+    setRecentSearches([]);
+    try { localStorage.removeItem(RECENT_SEARCHES_KEY); } catch { /* ignore */ }
   };
   const searchPanel = <div className="gallery-search" id="gallery-search" data-open={searchOpen || undefined}
     inert={!searchOpen} aria-hidden={!searchOpen}>
@@ -313,7 +363,9 @@ export const Gallery = memo(function Gallery({ data, vision, noteSearch, error, 
       <form className="gallery-search-form" role="search" onSubmit={event => {
         event.preventDefault();
         if (composing) return;
-        if (draftQuery.trim() !== filters.q.trim()) apply({ ...filters, q: draftQuery.trim() });
+        const q = draftQuery.trim();
+        if (q) recordRecentSearch(q);
+        if (q !== filters.q.trim()) apply({ ...filters, q });
         closeSearch();
       }} onKeyDown={event => {
         if (event.key === 'Escape' && !event.nativeEvent.isComposing) { event.preventDefault(); closeSearch(); }
@@ -321,7 +373,7 @@ export const Gallery = memo(function Gallery({ data, vision, noteSearch, error, 
         <div className="search-box">
           <Search size={17} aria-hidden="true" />
           <input ref={searchInput} value={draftQuery} type="search" enterKeyHint="search"
-            placeholder={filters.wish ? '搜索想做' : '搜索美甲'} aria-label={filters.wish ? '搜索想做的图片' : '搜索款式、笔记或标签'}
+            placeholder={filters.wish ? '搜索想做' : '搜索美甲、色系或甲型'} aria-label={filters.wish ? '搜索想做的图片' : '搜索款式、笔记或标签'}
             onCompositionStart={() => setComposing(true)}
             onCompositionEnd={event => { setDraftQuery(event.currentTarget.value); setComposing(false); }}
             onChange={event => setDraftQuery(event.target.value)} />
@@ -334,6 +386,24 @@ export const Gallery = memo(function Gallery({ data, vision, noteSearch, error, 
           <ChevronUp size={19} aria-hidden="true" />
         </button>
       </form>
+      {!filters.wish && !draftQuery.trim() && <div className="search-suggestions" aria-label="搜索灵感">
+        {recentSearches.length > 0 && <div className="search-suggestion-row">
+          <span className="search-suggestion-label">最近</span>
+          <div className="search-suggestion-pills">
+            {recentSearches.map(term => <button type="button" key={term} className="pill" onClick={() => pickSuggestion(term)}>{term}</button>)}
+            <button type="button" className="text-button" aria-label="清除最近搜索" onClick={clearRecentSearches}>清除</button>
+          </div>
+        </div>}
+        <div className="search-suggestion-row">
+          <span className="search-suggestion-label">热搜</span>
+          <div className="search-suggestion-pills">
+            {HOT_SEARCHES.filter(({ label }) => !recentSearches.includes(label)).map(({ label, color }) =>
+              <button type="button" key={label} className="pill" onClick={() => pickSuggestion(label)}>
+                {color && <Swatch color={color} />}{label}
+              </button>)}
+          </div>
+        </div>
+      </div>}
     </div>
   </div>;
 
@@ -341,6 +411,11 @@ export const Gallery = memo(function Gallery({ data, vision, noteSearch, error, 
     <a className="skip-link" href="#gallery-content">跳到美甲列表</a>
     <BrowseHeader scrolled={scrolled} below={searchPanel} wishCount={wishes.size} wishActive={filters.wish} onHome={onHome}
       onWish={() => onScopeChange(!filters.wish)}>
+      {!filters.wish && <button type="button" className="icon-button gallery-tool" aria-label="拆开合集看单款" title="拆开合集看单款"
+        aria-pressed={expandActive} data-active={expandActive || undefined} disabled={!data}
+        onClick={() => apply({ ...filters, expand: !expandActive })}>
+        <Layers size={20} aria-hidden="true" />
+      </button>}
       <button ref={searchToggle} type="button" className="icon-button gallery-tool" aria-label="搜索" title="搜索"
         aria-controls="gallery-search" aria-expanded={searchOpen} aria-description={filters.q ? `当前关键字 ${filters.q}` : undefined}
         data-active={searchOpen || Boolean(filters.q) || undefined}
@@ -375,6 +450,7 @@ export const Gallery = memo(function Gallery({ data, vision, noteSearch, error, 
         </>}
         {hasFilters && <div className="active-gallery-filters" role="group" aria-label="当前筛选条件">
           <span role="status">共 {cards.length} {unit}</span>
+          {expandActive && <FilterChip label="已拆开合集" remove={() => apply({ ...filters, expand: false })} />}
           {filters.q.trim() && <FilterChip label={`搜索：${filters.q}`} remove={clearSearch} />}
           {filters.colors.map(label => <FilterChip key={`colors-${label}`} label={label} color={colorSwatches[label]}
             remove={() => apply({ ...filters, colors: toggleValue(filters.colors, label) })} />)}
@@ -387,7 +463,8 @@ export const Gallery = memo(function Gallery({ data, vision, noteSearch, error, 
             {cards.slice(0, limit).map(({ nail, image, key, visual }, index) => <NailCard key={key}
               nail={nail} image={image} visual={visual} wished={wishes.has(key)} showSource={filters.wish}
               priority={key === priorityKey} onRecord={filters.wish && onRecordWish ? () => onRecordWish(nail, image) : undefined}
-              onWish={() => onWish(nail, image)} onOpen={() => onOpen(nail, image)} eager={index < 5} observeCard={observeCard} />)}
+              onWish={() => onWish(nail, image)} onOpen={() => onOpen(nail, image)}
+              eager={index < 8} highPriority={index < 4} observeCard={observeCard} />)}
           </div>
           {limit < cards.length && <div ref={sentinel} className="load-more">
             <button type="button" className="button" onClick={() => setLimit(limit + PAGE_SIZE)}>加载更多</button>
@@ -397,9 +474,15 @@ export const Gallery = memo(function Gallery({ data, vision, noteSearch, error, 
           <h2>{filters.wish ? (hasFilters ? '没有匹配的想做图片' : '还没有想做的图片')
             : items?.length ? '当前筛选下没有美甲' : '还没有收录美甲'}</h2>
           {hasFilters && <button type="button" className="button" onClick={clearFilters}>清空筛选</button>}
+          {!filters.wish && hasFilters && <div className="empty-suggestions" aria-label="试试搜索这些灵感">
+            {HOT_SEARCHES.slice(0, 4).map(({ label, color }) => <button type="button" key={label} className="pill"
+              onClick={() => { setDraftQuery(label); recordRecentSearch(label); apply({ ...emptyFilters(), expand: filters.expand, q: label }); }}>
+              {color && <Swatch color={color} />}{label}
+            </button>)}
+          </div>}
         </div>}
         {filterOpen && catalog && <FilterSheet catalog={catalog} colorLabels={vision?.vocab.colors.slice(1) ?? Object.keys(colorSwatches)}
-          initial={filters} unit={unit} countMatches={draft => galleryMatches(searchIndex, { ...filters, ...draft }, wishes).length}
+          initial={filters} unit={unit} wish={filters.wish} countMatches={draft => galleryMatches(searchIndex, { ...filters, ...draft }, wishes).length}
           onClose={() => setFilterOpen(false)} onApply={draft => { apply({ ...filters, ...draft }); setFilterOpen(false); }} />}
       </>}
 

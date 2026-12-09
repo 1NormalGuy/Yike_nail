@@ -56,6 +56,8 @@ export function Editor({ nail, catalog, vision, onClose, onSave }: {
     const visual = annotations.get(src);
     return visual?.usable ? [{ image: media.get(src)!, visual }] : [];
   });
+  const flaggedRemovable = images.filter(src => annotations.get(src)?.shotType === 'non_nail');
+  const canCleanJunk = flaggedRemovable.length > 0 && images.length - flaggedRemovable.length >= 1;
 
   useEffect(() => {
     if (changed.current) setStored(key, { revision: nail.updatedAt, form });
@@ -157,6 +159,10 @@ export function Editor({ nail, catalog, vision, onClose, onSave }: {
         <section className="editor-media">
           <h3>图片 <span className="mono muted">{images.length} / {order.length}</span></h3>
           <p className="muted">第一张是封面。可拖动或用箭头排序。</p>
+          {canCleanJunk && <button type="button" className="text-button" disabled={Boolean(busy)}
+            onClick={() => edit({ removed: [...new Set([...form.removed, ...flaggedRemovable])] })}>
+            一键移除 {flaggedRemovable.length} 张 AI 识别废片
+          </button>}
           {selected && <div className="editor-preview"><Photo key={selected} image={media.get(selected)!} alt={form.title || '美甲图片'} eager /></div>}
           {selected && <div className="detail-image-tools editor-image-tools">
             <span className="mono muted">第 {images.indexOf(selected) + 1} 张</span>

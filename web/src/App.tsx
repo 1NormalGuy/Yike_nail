@@ -478,6 +478,10 @@ export function App({ loadHeadingFont, onStartupReady }: { loadHeadingFont: () =
   }, []);
 
   const changeFilters = useCallback((filters: Filters) => {
+    setGalleryOrders(current => {
+      const key = filters.wish ? 'wishes' : 'library';
+      return current[key].shuffled ? { ...current, [key]: { ...current[key], shuffled: false } } : current;
+    });
     updateUrl(params => writeFilters(params, filters), true);
     setRoute(readLocation());
   }, []);
@@ -492,6 +496,15 @@ export function App({ loadHeadingFont, onStartupReady }: { loadHeadingFont: () =
     }, false, browseState({ ...entry(), detailParent: true, detailPanel: undefined }));
     setRoute(current => ({ ...current, nailId: nail.id, photoId }));
   }, [rememberList]);
+
+  const replaceDetail = useCallback((nail: Nail, image: NailImage) => {
+    const photoId = imageId(image);
+    updateUrl(params => {
+      params.set('nail', nail.id);
+      params.set('photo', photoId);
+    }, true, browseState({ ...entry(), detailPanel: undefined }));
+    setRoute(current => ({ ...current, nailId: nail.id, photoId, detailPanel: undefined }));
+  }, []);
 
   function openLayer(patch: Partial<BrowseEntry>) {
     if (returning.current) return;
@@ -639,16 +652,19 @@ export function App({ loadHeadingFont, onStartupReady }: { loadHeadingFont: () =
     </div>
 
     {detailNail && detailImage && <Detail key={detailNail.id} nail={detailNail} startImage={detailImage} vision={data ? vision : entryBatch?.vision}
+      libraryItems={data?.library.items}
       loadingAlbum={!data} onRetryAlbum={!data && error ? retry : undefined}
       loadingNote={Boolean(detailPath && !detailNotes && noteError !== detailPath)}
       panel={route.detailPanel} onPanelChange={changeDetailPanel}
       onRetryNote={detailPath && noteError === detailPath ? () => { setNoteError(''); setNoteAttempt(attempt => attempt + 1); } : undefined}
       notice={toast}
       isWished={image => wished.has(wishKey(detailNail, image))}
+      isPhotoWished={(nail, image) => wished.has(wishKey(nail, image))}
       onImageChange={image => updateUrl(params => {
         if (params.get('nail') === detailNail.id) params.set('photo', imageId(image));
       }, true)}
       onTag={browseTag} onClose={closeDetail} onWish={image => toggleWish(detailNail, image)}
+      onWishPhoto={toggleWish} onSelectSimilar={replaceDetail}
       onPlay={image => {
         updateUrl(params => params.set('photo', imageId(image)), true);
         switchView('feed', { start: { nailId: detailNail.id, imageId: imageId(image), token: Date.now(), similar: true } });
