@@ -1,6 +1,6 @@
-import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
+import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { flushSync } from 'react-dom';
-import { ChevronUp, Images, Play, Search, SlidersHorizontal, X } from 'lucide-react';
+import { ChevronUp, Crown, Images, Play, Search, SlidersHorizontal, Stamp, X } from 'lucide-react';
 import {
   dimensions, emptyFilters, emptyTaxonomy, imageId, toggleValue, wishedByStudio,
   type Catalog, type Filters, type Library, type Nail, type NailImage,
@@ -9,6 +9,7 @@ import { buildGalleryIndex, extendGalleryCatalog, galleryMatches } from './galle
 import { colorSwatches, photoPalette, type PhotoVision } from './photoVision';
 import type { VisionIndex } from './recommend';
 import { BrowseHeader, CloseButton, Dialog, EmptyArt, Palette, Photo, SourceLink, Swatch, TagOptions, WishButton } from './ui';
+import { useWishPriority, WishDecisions, type WishDecisionPanel } from './WishDecisions';
 import './gallery.css';
 
 const FIRST_CARD_KEY = 'yike-gallery-first-card';
@@ -45,15 +46,16 @@ function shuffleRank(key: string, seed: number, previousFirst: string) {
   return Math.imul(hash ^ (hash >>> 16), 0x85ebca6b) >>> 0;
 }
 
-function NailCard({ nail, image, visual, wished, onWish, onOpen, eager, showSource, observeCard }: {
+function NailCard({ nail, image, visual, wished, priority, onWish, onOpen, onRecord, eager, showSource, observeCard }: {
   nail: Nail; image: NailImage; wished: boolean; onWish: () => void; onOpen: () => void; eager: boolean; showSource: boolean;
+  priority?: boolean; onRecord?: () => void;
   visual?: PhotoVision; observeCard: (element: HTMLDivElement | null) => void | (() => void);
 }) {
   const tags = [visual?.taxonomy.styles[0] || nail.taxonomy.styles[0],
     (visual?.usable && visual.shape) || nail.taxonomy.shapes[0] || nail.taxonomy.moods[0]].filter(Boolean);
   const position = nail.images.indexOf(image) + 1;
   const palette = photoPalette(nail, image, visual);
-  return <article className="masonry-item" data-photo={imageId(image)}>
+  return <article className="masonry-item" data-photo={imageId(image)} data-wish-priority={priority || undefined}>
     <div className="nail-card" ref={observeCard}>
       <div className="card-visual">
         <Photo key={image.src} image={image} alt={nail.title} eager={eager} />
@@ -70,6 +72,13 @@ function NailCard({ nail, image, visual, wished, onWish, onOpen, eager, showSour
           <div className="card-tags">{tags.map(tag => <span key={tag}>{tag}</span>)}</div>
           {palette.length > 0 && <Palette colors={palette} />}
         </div>
+        {(priority || onRecord) && <div className="card-wish-actions">
+          {priority && <span className="wish-first-choice"><Crown size={14} aria-hidden="true" />本次预约首选</span>}
+          {onRecord && <button type="button" className="text-button record-wish"
+            aria-label={`标记已做过 · ${nail.title}，第 ${position} 张`} onClick={onRecord}>
+            <Stamp size={15} aria-hidden="true" />盖章
+          </button>}
+        </div>}
       </div>
     </div>
   </article>;
@@ -174,13 +183,15 @@ function useMasonry() {
 }
 
 export const Gallery = memo(function Gallery({ data, vision, noteSearch, error, onRetry, filters, wishes, galleryOrder, list, onFilters, onOpen,
-  onWish, galleryRef, onScopeChange, onShuffle, onHome }: {
+  onWish, galleryRef, onScopeChange, onShuffle, onHome, wishTools, onRecordWish, decisionPanel, onDecisionPanel }: {
   data?: { library: Library; catalog: Catalog }; vision?: VisionIndex; error: boolean; onRetry: () => void;
   noteSearch?: Record<string, string>; onHome?: () => void;
   filters: Filters; wishes: Set<string>; galleryOrder: ReturnType<typeof newGalleryOrder>; list?: GalleryListState;
   onFilters: (filters: Filters) => void; onOpen: (nail: Nail, image: NailImage) => void;
   onWish: (nail: Nail, image: NailImage) => void; galleryRef: Ref<GalleryHandle>;
   onScopeChange: (wish: boolean) => void; onShuffle: (first: string, wish: boolean) => void;
+  wishTools?: ReactNode; onRecordWish?: (nail: Nail, image: NailImage) => void;
+  decisionPanel?: WishDecisionPanel; onDecisionPanel?: (panel?: WishDecisionPanel) => void;
 }) {
   const [filterOpen, setFilterOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(list?.searchOpen ?? false);
@@ -194,6 +205,7 @@ export const Gallery = memo(function Gallery({ data, vision, noteSearch, error, 
   const restoreScroll = useRef(list?.scroll ?? 0);
   const restored = useRef(false);
   const observeCard = useMasonry();
+  const { priority, pin } = useWishPriority();
 
   useEffect(() => {
     const update = () => setScrolled(window.scrollY > 8);
@@ -214,24 +226,31 @@ export const Gallery = memo(function Gallery({ data, vision, noteSearch, error, 
   const items = data?.library.items;
   const searchIndex = useMemo(() => buildGalleryIndex(items ?? [], vision, noteSearch), [items, vision, noteSearch]);
   const catalog = useMemo(() => data && extendGalleryCatalog(data.catalog, vision), [data, vision]);
+  const wishPhotos = useMemo(() => filters.wish && wishes.size
+    ? galleryMatches(searchIndex, { ...emptyFilters(), wish: true }, wishes) : [], [filters.wish, searchIndex, wishes]);
+  const firstChoice = wishPhotos.find(photo => photo.key === priority);
+  const priorityKey = firstChoice?.key;
   const cards = useMemo(() => galleryMatches(searchIndex, filters, wishes)
     .map(card => {
       const orderKey = filters.wish ? card.key : card.nail.id;
       return { ...card, orderKey, rank: shuffleRank(orderKey, galleryOrder.seed, galleryOrder.previousCard) };
     })
-    .sort((first, second) => first.rank - second.rank), [searchIndex, filters, wishes, galleryOrder]);
-  const firstCard = cards[0]?.orderKey;
+    .sort((first, second) => Number(second.key === priorityKey) - Number(first.key === priorityKey)
+      || first.rank - second.rank), [searchIndex, filters, wishes, galleryOrder, priorityKey]);
+  const priorityListed = priorityKey !== undefined && cards[0]?.key === priorityKey;
+  const firstCard = cards[priorityListed ? 1 : 0]?.orderKey;
+  const canShuffle = cards.length - Number(priorityListed) >= 2;
 
   useImperativeHandle(galleryRef, () => ({
     snapshot: () => ({ scroll: window.scrollY, limit, searchOpen }),
     shuffle: () => {
-      if (!firstCard || cards.length < 2) return false;
+      if (!firstCard || !canShuffle) return false;
       setLimit(PAGE_SIZE);
       window.scrollTo({ top: 0, behavior: 'instant' });
       onShuffle(firstCard, filters.wish);
       return true;
     },
-  }), [limit, searchOpen, firstCard, cards.length, filters.wish, onShuffle]);
+  }), [limit, searchOpen, firstCard, canShuffle, filters.wish, onShuffle]);
   useEffect(() => {
     if (!firstCard) return;
     try {
@@ -339,10 +358,21 @@ export const Gallery = memo(function Gallery({ data, vision, noteSearch, error, 
 
     <main id="gallery-content" className="gallery-shell" aria-label={filters.wish ? '想做' : '细心挑'}>
       {data && <>
-        {filters.wish && <div className="wish-context">
-          <h1>我的想做 <span>· 共 {wishes.size} 张</span></h1>
-          <button type="button" className="text-button" onClick={() => onScopeChange(false)}>浏览全部款式</button>
-        </div>}
+        {filters.wish && <>
+          <div className="wish-context">
+            <h1>我的想做 <span>· 共 {wishes.size} 张</span></h1>
+            <button type="button" className="text-button" onClick={() => onScopeChange(false)}>浏览全部款式</button>
+          </div>
+          <div className="wish-tools" role="group" aria-label="想做清单工具">
+            <WishDecisions photos={wishPhotos} panel={decisionPanel} onPanelChange={onDecisionPanel}
+              onPin={photo => { if (wishes.has(photo.key)) pin(photo.key); }} />
+            {wishTools}
+          </div>
+          {firstChoice && !priorityListed && <button type="button" className="button wish-priority-link"
+            aria-label={`本次预约首选 · ${firstChoice.nail.title}`} onClick={() => onOpen(firstChoice.nail, firstChoice.image)}>
+            <Crown size={14} aria-hidden="true" />本次预约首选 <span>{firstChoice.nail.title}</span>
+          </button>}
+        </>}
         {hasFilters && <div className="active-gallery-filters" role="group" aria-label="当前筛选条件">
           <span role="status">共 {cards.length} {unit}</span>
           {filters.q.trim() && <FilterChip label={`搜索：${filters.q}`} remove={clearSearch} />}
@@ -356,6 +386,7 @@ export const Gallery = memo(function Gallery({ data, vision, noteSearch, error, 
           <div className="masonry" aria-label="美甲款式">
             {cards.slice(0, limit).map(({ nail, image, key, visual }, index) => <NailCard key={key}
               nail={nail} image={image} visual={visual} wished={wishes.has(key)} showSource={filters.wish}
+              priority={key === priorityKey} onRecord={filters.wish && onRecordWish ? () => onRecordWish(nail, image) : undefined}
               onWish={() => onWish(nail, image)} onOpen={() => onOpen(nail, image)} eager={index < 5} observeCard={observeCard} />)}
           </div>
           {limit < cards.length && <div ref={sentinel} className="load-more">

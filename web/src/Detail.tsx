@@ -1,13 +1,15 @@
-import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { Maximize2, Minimize2, Play, Share2 } from 'lucide-react';
-import { dimensions, imageId, type Dimension, type Nail, type NailImage } from './data';
+import { useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Grid2X2, Maximize2, Minimize2, Play, Share2, Sparkles, SquarePen } from 'lucide-react';
+import { dimensions, imageId, wishKey, type Dimension, type Nail, type NailImage } from './data';
+import { DesignDrawer, NailArtistCard, NailTryOn, type DetailPanel } from './DetailFeatures';
 import { useDetailZoom } from './detailZoom';
-import { photoPalette, readPhotoVision } from './photoVision';
-import type { VisionIndex } from './recommend';
+import { colorSwatches, photoPalette, readPhotoVision } from './photoVision';
+import { buildClusterCandidates, type VisionIndex } from './recommend';
 import { Arrow, CloseButton, Dialog, Palette, Photo, SourceLink, Thumbnails, WishButton } from './ui';
 import './detail.css';
 
 export type DetailTag = { label: string; dimension?: Dimension | 'colors' };
+export type { DetailPanel } from './DetailFeatures';
 
 function NotePreview({ text }: { text: string }) {
   const id = useId();
@@ -38,17 +40,22 @@ function NotePreview({ text }: { text: string }) {
 }
 
 export function Detail({ nail, startImage, vision, loadingAlbum, onRetryAlbum, loadingNote, onRetryNote,
-  isWished, onClose, onWish, onPlay, onTag, onImageChange, notice }: {
+  isWished, onClose, onWish, onPlay, onTag, onImageChange, notice, panel: activePanel, onPanelChange }: {
   nail: Nail; startImage: NailImage; isWished: (image: NailImage) => boolean;
   vision?: VisionIndex; loadingAlbum: boolean; onRetryAlbum?: () => void; loadingNote?: boolean; onRetryNote?: () => void;
   onClose: () => void; onWish: (image: NailImage) => void; onPlay?: (image: NailImage) => void;
   onTag?: (tag: DetailTag) => void; onImageChange: (image: NailImage) => void; notice?: ReactNode;
+  panel?: DetailPanel; onPanelChange: (panel?: DetailPanel, selected?: NailImage) => void;
 }) {
   const [selectedId, setSelectedId] = useState(() => imageId(startImage));
   const index = Math.max(0, nail.images.findIndex(image => imageId(image) === selectedId));
   const image = nail.images[index];
   const [hydrated, setHydrated] = useState(false);
   const [share, setShare] = useState<{ copied: boolean; url: string }>();
+  const designs = useMemo(() => {
+    if (!vision || nail.images.length < 2) return [];
+    return buildClusterCandidates([nail], vision).filter(card => card.vision && card.vision.cid >= 0);
+  }, [nail, vision]);
   const carousel = useRef<HTMLDivElement>(null);
   const currentIndex = useRef(index);
   const imageChange = useRef<{ timer: number; image: NailImage } | undefined>(undefined);
@@ -100,14 +107,27 @@ export function Detail({ nail, startImage, vision, loadingAlbum, onRetryAlbum, l
     onClose();
   }
 
-  function choose(next: number) {
+  function choose(next: number, instant = false) {
     const track = carousel.current;
     if (!track) return;
     const target = Math.max(0, Math.min(nail.images.length - 1, next));
-    const smooth = Math.abs(target - currentIndex.current) === 1 && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const smooth = !instant && Math.abs(target - currentIndex.current) === 1 && !matchMedia('(prefers-reduced-motion: reduce)').matches;
     zoom.reset();
     if (!smooth) select(target);
     track.scrollTo({ left: target * track.clientWidth, behavior: smooth ? 'smooth' : 'instant' });
+  }
+
+  function openPanel(next: DetailPanel) {
+    flushImageChange();
+    onPanelChange(next);
+  }
+
+  function showDesign(photo: NailImage) {
+    const target = nail.images.indexOf(photo);
+    if (target < 0) return;
+    choose(target, true);
+    carousel.current?.closest('.dialog-inner')?.scrollTo({ top: 0 });
+    onPanelChange(undefined, photo);
   }
 
   useLayoutEffect(() => {
@@ -135,7 +155,7 @@ export function Detail({ nail, startImage, vision, loadingAlbum, onRetryAlbum, l
   }, [index]);
 
   const handleKey = useEffectEvent((event: KeyboardEvent) => {
-    if (event.target instanceof HTMLInputElement) return;
+    if (activePanel || event.target instanceof HTMLInputElement) return;
     if (!event.metaKey && !event.ctrlKey && !event.altKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
       event.preventDefault();
       choose(currentIndex.current + (event.key === 'ArrowRight' ? 1 : -1));
@@ -191,15 +211,17 @@ export function Detail({ nail, startImage, vision, loadingAlbum, onRetryAlbum, l
     labels?.luster.length && `光泽 ${labels.luster.join('、')}`,
   ].filter(Boolean).join(' · ');
   const note = nail.noteText?.replace(/#[^#\s]+\[话题\]#?/g, '').trim();
+  const catEye = (labels?.luster ?? nail.taxonomy.styles).some(label => label.includes('猫眼'));
+  const polish = colorSwatches[labels?.colors[0] ?? ''] || palette[0] || image.dominantColor || '#bf8b92';
   const ZoomIcon = isZoomed ? Minimize2 : Maximize2;
   const { x, y, scale, origin } = zoom.view;
   const imageTransform = origin ? `scale(${scale})` : `translate3d(${x}px, ${y}px, 0) scale(${scale})`;
-  return <Dialog title={nail.title} onClose={() => isZoomed ? zoom.reset() : close()} onEdgeBack={close}
+  return <><Dialog title={nail.title} onClose={() => isZoomed ? zoom.reset() : close()} onEdgeBack={close}
     top={<>
       <div className="status-bar-veil detail-status-bar-veil" aria-hidden="true" />
       <div className="detail-dismiss"><CloseButton onClose={close} /></div>
       {share?.copied && <div className="toast-region detail-share-toast" role="status"><div className="toast">已复制款式链接</div></div>}
-      {notice}
+      {!activePanel && notice}
     </>}
     onEnterEnd={() => setHydrated(true)} className={`detail-dialog${hydrated ? '' : ' detail-opening'}`}>
     <article>
@@ -253,6 +275,13 @@ export function Detail({ nail, startImage, vision, loadingAlbum, onRetryAlbum, l
       </div>
       <footer className="detail-footer">
         <h2>{nail.title}</h2>
+        <div className="detail-feature-actions" aria-label="款式工具">
+          <button type="button" className="button" onClick={() => openPanel('artist')}><SquarePen size={16} aria-hidden="true" />到店沟通卡</button>
+          <button type="button" className="button" onClick={() => openPanel('try-on')}><Sparkles size={16} aria-hidden="true" />肤色试色镜</button>
+          {designs.length > 1 && <button type="button" className="button" onClick={() => openPanel('designs')}>
+            <Grid2X2 size={16} aria-hidden="true" />平铺本帖全部 {designs.length} 款不同设计
+          </button>}
+        </div>
         <div className="detail-follow-ups">
           {onPlay && <button type="button" className="button" onClick={() => onPlay(image)}><Play size={16} />找相似风格继续刷</button>}
           <SourceLink href={nail.sourceUrl} />
@@ -270,5 +299,11 @@ export function Detail({ nail, startImage, vision, loadingAlbum, onRetryAlbum, l
         {note && <NotePreview text={note} />}
       </footer>
     </article>
-  </Dialog>;
+  </Dialog>
+    {activePanel === 'designs' && <DesignDrawer nail={nail} cards={designs} current={image} loading={loadingAlbum}
+      onClose={() => onPanelChange()} onChoose={showDesign} isWished={isWished} onWish={onWish} notice={notice} />}
+    {activePanel === 'artist' && <NailArtistCard key={wishKey(nail, image)} nail={nail} image={image} visual={labels} palette={palette}
+      onClose={() => onPanelChange()} />}
+    {activePanel === 'try-on' && <NailTryOn color={polish} catEye={catEye} onClose={() => onPanelChange()} />}
+  </>;
 }

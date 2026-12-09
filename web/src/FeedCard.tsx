@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react';
-import { Heart, Images, X } from 'lucide-react';
+import { Heart, Images, Play, X } from 'lucide-react';
 import { imageId, wishedByStudio } from './data';
 import { VISION_VOCAB, type ClusterCard, type RatedAction, type VisionVocab } from './recommend';
 import type { CardRating } from './swipe';
@@ -21,12 +21,16 @@ export function FeedCard({ card, position, rating, vocab = VISION_VOCAB, style, 
   return <article className="swipe-card" data-position={position} data-cluster={card.clusterKey}
     data-photo={imageId(card.image)} data-rating={rating} data-dragging={dragging || undefined}
     style={style} aria-hidden={!active || undefined}>
-    <div className="swipe-media" style={{ '--frame-ratio': card.image.width / card.image.height } as CSSProperties}>
+    <div className="swipe-media">
       <button type="button" className="swipe-picture" aria-label={`查看原帖，${nail.title}`}
         disabled={!active} tabIndex={active ? undefined : -1} onClick={onOpen}>
         {(active || loadPhoto) && <Photo key={card.image.src} image={card.image} alt={active ? nail.title : ''}
           eager predecode priority={position >= 0 ? 'high' : 'low'} onSettled={onPhotoSettled} />}
       </button>
+      {nail.sourceType === 'video_cover' ? <span className="image-count swipe-image-count"><Play size={12} /> 视频封面</span>
+        : catalogReady && nail.images.length > 1 && <span className="image-count swipe-image-count mono">
+          <Images size={13} /> {nail.images.findIndex(image => imageId(image) === imageId(card.image)) + 1}/{nail.images.length}
+        </span>}
       {rating !== 'neutral' && !stamp && <span className={`swipe-rating is-${rating}`}>
         {rating === 'like' ? <><Heart size={13} fill="currentColor" /> 已喜欢</> : <><X size={14} /> 不喜欢</>}
       </span>}
@@ -34,24 +38,21 @@ export function FeedCard({ card, position, rating, vocab = VISION_VOCAB, style, 
         {stamp.action === 'like' ? <Heart size={19} fill={stamp.cancel ? 'none' : 'currentColor'} /> : <X size={21} />}
         {stamp.cancel ? `取消${stamp.action === 'like' ? '喜欢' : '不喜欢'}` : stamp.action === 'like' ? '喜欢' : '不喜欢'}
       </div>}
-      {active && <div className="swipe-source">
-        <button type="button" className="button" onClick={onOpen}>
-          <Images size={15} /> {catalogReady ? `原帖 ${nail.images.length} 图` : '原帖'}
-        </button>
-        <div className="swipe-opinions">
-          <button type="button" className="button swipe-dislike" aria-pressed={rating === 'dislike'}
-            onClick={() => onRate('dislike')}><X size={16} /> 不喜欢</button>
-          <button type="button" className="button swipe-like" aria-pressed={rating === 'like'}
-            onClick={() => onRate('like')}><Heart size={16} fill={rating === 'like' ? 'currentColor' : 'none'} /> 喜欢</button>
-        </div>
-      </div>}
     </div>
     <div className="swipe-caption">
-      {active ? <h2><button type="button" onClick={onOpen}>{nail.title}</button></h2> : <h2>{nail.title}</h2>}
-      {vision?.cap && <p>{vision.cap}</p>}
-      {(tags.some(Boolean) || wishedByStudio(nail, card.image)) && <div className="swipe-tags">
-        {wishedByStudio(nail, card.image) && <span className="studio-pick">馆主推荐</span>}
-        {[...new Set(tags.filter(Boolean))].map(tag => <span key={tag}>{tag}</span>)}
+      <div className="swipe-caption-copy">
+        {active ? <h2><button type="button" onClick={onOpen}>{nail.title}</button></h2> : <h2>{nail.title}</h2>}
+        {vision?.cap && <p>{vision.cap}</p>}
+        {(tags.some(Boolean) || wishedByStudio(nail, card.image)) && <div className="swipe-tags">
+          {wishedByStudio(nail, card.image) && <span className="studio-pick">馆主推荐</span>}
+          {[...new Set(tags.filter(Boolean))].map(tag => <span key={tag}>{tag}</span>)}
+        </div>}
+      </div>
+      {active && <div className="swipe-opinions">
+        <button type="button" className="icon-button swipe-dislike" aria-label="不喜欢" title="不喜欢"
+          aria-pressed={rating === 'dislike'} onClick={() => onRate('dislike')}><X size={17} /></button>
+        <button type="button" className="icon-button swipe-like" aria-label="喜欢" title="喜欢" aria-pressed={rating === 'like'}
+          onClick={() => onRate('like')}><Heart size={20} fill={rating === 'like' ? 'currentColor' : 'none'} /></button>
       </div>}
     </div>
   </article>;

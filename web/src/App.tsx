@@ -5,15 +5,19 @@ import {
   toggleValue, updateUrl, wishedByStudio, wishKey, writeFilters,
   type Catalog, type DataMeta, type Filters, type Library, type Nail, type NailImage, type NoteDetails,
 } from './data';
-import { Detail, type DetailTag } from './Detail';
+import { Detail, type DetailPanel, type DetailTag } from './Detail';
 import { Feed, type FeedSession, type FeedStart } from './Feed';
 import { Gallery, newGalleryOrder, type GalleryHandle, type GalleryListState } from './Gallery';
-import type { RatedAction, VisionIndex } from './recommend';
+import { buildClusterCandidates, TASTE_KEY, type RatedAction, type VisionIndex } from './recommend';
 import {
-  readSwipeFeedback, releaseSwipeWish, SWIPE_FEEDBACK_KEY, toggleSwipeRating, type SwipeFeedback,
+  emptySwipeFeedback, initializeSwipe, readSwipeFeedback, releaseSwipeWish,
+  SWIPE_ENTRY_KEY, SWIPE_FEEDBACK_KEY, SWIPE_QUEUE_KEY, toggleSwipeRating, type SwipeFeedback,
 } from './swipe';
 import { ModeDock } from './ui';
 import { syncOfflineWishes } from './offline';
+import { Journal, type JournalView } from './Journal';
+import { exportJournal, JOURNAL_CHANGE, newJournalRecord, readJournal, replaceJournal, saveJournalRecord, type JournalRecord, type JournalTransfer } from './journalStore';
+import { WISH_PRIORITY_EVENT, WISH_PRIORITY_KEY, type WishDecisionPanel } from './WishDecisions';
 
 const WISH_KEY = 'yike-photo-wishes-v2';
 const LEGACY_WISH_KEY = 'yike-wishes-v1';
@@ -24,8 +28,11 @@ interface Notice { message: string; undo?: () => void; duration?: number }
 interface BrowseEntry {
   list?: GalleryListState;
   detailParent?: boolean;
+  detailPanel?: DetailPanel;
   feedStart?: FeedStart;
   galleryVisit?: number;
+  journal?: JournalView;
+  wishDecision?: WishDecisionPanel;
 }
 
 function entry(): BrowseEntry {
@@ -72,6 +79,27 @@ function migrateWishes(items: Nail[]) {
   return [...next];
 }
 
+function storeBackupSettings(transfer: JournalTransfer) {
+  const entries = [
+    [WISH_KEY, transfer.wishes], [LEGACY_WISH_KEY, transfer.legacyWishes],
+    [WISH_PRIORITY_KEY, transfer.priority], [SWIPE_FEEDBACK_KEY, transfer.feedback],
+    [TASTE_KEY, null], [SWIPE_QUEUE_KEY, null], [SWIPE_ENTRY_KEY, null],
+  ] as const;
+  const previous = entries.map(([key]) => [key, localStorage.getItem(key)] as const);
+  function write(key: string, raw: string | null) {
+    if (raw === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, raw);
+  }
+  const rollback = () => previous.forEach(([key, value]) => write(key, value));
+  try {
+    for (const [key, value] of entries) write(key, value === null ? null : JSON.stringify(value));
+  } catch (error) {
+    rollback();
+    throw error;
+  }
+  return rollback;
+}
+
 export function App({ loadHeadingFont }: { loadHeadingFont: () => void }) {
   const [route, setRoute] = useState(readLocation);
   const [swipeEntry] = useState(() => window.__yikeSwipeEntry);
@@ -81,6 +109,7 @@ export function App({ loadHeadingFont }: { loadHeadingFont: () => void }) {
   const [wishes, setWishes] = useState(() => storedWishes(WISH_KEY));
   const [feedback, setFeedback] = useState(readSwipeFeedback);
   const [notice, setNotice] = useState<Notice>();
+  const [journal, setJournal] = useState<JournalRecord[]>();
   const [notes, setNotes] = useState<Record<string, Record<string, NoteDetails>>>({});
   const [noteError, setNoteError] = useState('');
   const [noteAttempt, setNoteAttempt] = useState(0);
@@ -95,14 +124,19 @@ export function App({ loadHeadingFont }: { loadHeadingFont: () => void }) {
   const rememberedGalleries = useRef<Partial<Record<'library' | 'wishes', { filters: Filters; list?: GalleryListState; visit?: number }>>>({});
   const pendingSwitch = useRef<ViewTransition | undefined>(undefined);
   const returning = useRef(false);
+  const selectedAfterPanel = useRef<{ nailId: string; photoId: string } | undefined>(undefined);
   const feedbackPersisted = useRef(true);
   const loadCatalog = useRef<(() => void) | undefined>(undefined);
   const firstPhotoSettled = useRef(false);
   const wishState = useRef(wishes);
+  const stamping = useRef(new Set<string>());
   const feedbackState = useRef(feedback);
   const announce = useCallback((message: string, undo?: () => void, duration?: number) => {
     setNotice({ message, undo, duration });
   }, []);
+  const photoIndex = useMemo(() => new Map(data?.library.items.flatMap(nail => (
+    nail.images.map(image => [wishKey(nail, image), { nail, image }] as const)
+  )) ?? []), [data]);
 
   const detailBase = useMemo(() => {
     if (!route.nailId) return;
@@ -117,6 +151,16 @@ export function App({ loadHeadingFont }: { loadHeadingFont: () => void }) {
   const note = detailBase && detailNotes?.[detailBase.id];
   const detailNail = useMemo(() => detailBase && note ? { ...detailBase, ...note } : detailBase, [detailBase, note]);
   const detailImage = detailNail?.images.find(image => imageId(image) === route.photoId) ?? detailNail?.images[0];
+
+  useEffect(() => {
+    let active = true;
+    const refresh = () => { void readJournal().then(items => { if (active) setJournal(items); })
+      .catch(() => { if (active) setJournal(current => current ?? []); }); };
+    const storage = (event: StorageEvent) => { if (event.key === JOURNAL_CHANGE) refresh(); };
+    refresh();
+    window.addEventListener('storage', storage);
+    return () => { active = false; window.removeEventListener('storage', storage); };
+  }, []);
 
   useEffect(() => {
     if (!detailPath || !revision || detailNotes) return;
@@ -170,6 +214,11 @@ export function App({ loadHeadingFont }: { loadHeadingFont: () => void }) {
       pendingSwitch.current = undefined;
       returning.current = false;
       setStageEntering(false);
+      const photo = selectedAfterPanel.current;
+      selectedAfterPanel.current = undefined;
+      if (photo) updateUrl(params => {
+        if (params.get('nail') === photo.nailId) params.set('photo', photo.photoId);
+      }, true);
       setRoute(readLocation());
     };
     const syncStorage = (event: StorageEvent) => {
@@ -309,7 +358,7 @@ export function App({ loadHeadingFont }: { loadHeadingFont: () => void }) {
     if (result.rating !== 'dislike' && before.includes(key) && !result.wishes.includes(key)) {
       announce('已移出想做', () => { if (undo()) announce('已恢复想做'); }, 4000);
     }
-    return { rating: result.rating, undo };
+    return result.rating;
   }, [announce, latestFeedback, persistFeedback, persistWishes, undoChange]);
 
   const toggleWish = useCallback((nail: Nail, image: NailImage) => {
@@ -326,6 +375,11 @@ export function App({ loadHeadingFont }: { loadHeadingFont: () => void }) {
       }, 4000);
     }
   }, [announce, latestFeedback, persistFeedback, persistWishes, undoChange]);
+
+  const saveSceneWish = useCallback((nail: Nail, image: NailImage) => {
+    const key = wishKey(nail, image);
+    if (!wishState.current.includes(key)) persistWishes([...wishState.current, key]);
+  }, [persistWishes]);
 
   const rememberList = useCallback(() => {
     const list = gallery.current?.snapshot();
@@ -400,9 +454,30 @@ export function App({ loadHeadingFont }: { loadHeadingFont: () => void }) {
     updateUrl(params => {
       params.set('nail', nail.id);
       params.set('photo', photoId);
-    }, false, browseState({ ...entry(), detailParent: true }));
+    }, false, browseState({ ...entry(), detailParent: true, detailPanel: undefined }));
     setRoute(current => ({ ...current, nailId: nail.id, photoId }));
   }, [rememberList]);
+
+  function openLayer(patch: Partial<BrowseEntry>) {
+    if (returning.current) return;
+    history.pushState(browseState({ ...entry(), ...patch }), '', location.href);
+    setRoute(readLocation());
+  }
+
+  function closeLayer() {
+    if (returning.current) return;
+    returning.current = true;
+    history.back();
+  }
+
+  function changeDetailPanel(panel?: DetailPanel, image?: NailImage) {
+    if (returning.current) return;
+    if (panel) openLayer({ detailPanel: panel });
+    else {
+      if (image && detailNail) selectedAfterPanel.current = { nailId: detailNail.id, photoId: imageId(image) };
+      closeLayer();
+    }
+  }
 
   function closeDetail() {
     if (returning.current) return;
@@ -419,21 +494,77 @@ export function App({ loadHeadingFont }: { loadHeadingFont: () => void }) {
     }
   }
 
-  const visibleWishes = useMemo(() => {
-    if (!data || !wishes.length) return wishes;
-    const active = new Set(wishes);
-    return data.library.items.flatMap(nail => nail.images.map(image => wishKey(nail, image))).filter(key => active.has(key));
-  }, [data, wishes]);
+  async function updateRecord(record: JournalRecord) {
+    await saveJournalRecord(record);
+    setJournal(await readJournal());
+    setStored(JOURNAL_CHANGE, Date.now());
+  }
+
+  async function stampWish(nail: Nail, image: NailImage) {
+    const key = wishKey(nail, image);
+    if (stamping.current.has(key) || !wishState.current.includes(key)) return;
+    stamping.current.add(key);
+    try {
+      await updateRecord(newJournalRecord(key, nail.title));
+      const current = latestFeedback();
+      const next = current && releaseSwipeWish(current, key);
+      if (next && next !== current) persistFeedback(next);
+      if (persistWishes(wishState.current.filter(wish => wish !== key))) announce('已盖章，收进已做过手账');
+    } catch {
+      announce('盖章失败，请重试');
+    } finally {
+      stamping.current.delete(key);
+    }
+  }
+
+  async function saveRecord(record: JournalRecord) {
+    await updateRecord(record);
+    announce('已更新手账记录');
+    closeLayer();
+  }
+
+  async function makeBackup() {
+    let saved = latestFeedback();
+    if (!saved && data) {
+      const { items } = data.library;
+      saved = initializeSwipe(items, vision, wishState.current, buildClusterCandidates(items, vision)).feedback;
+    }
+    return exportJournal({ wishes: wishState.current, legacyWishes: storedWishes(LEGACY_WISH_KEY),
+      priority: getStored(WISH_PRIORITY_KEY, null), feedback: saved ?? emptySwipeFeedback(), records: await readJournal() });
+  }
+
+  async function restoreBackup(transfer: JournalTransfer) {
+    const rollback = storeBackupSettings(transfer);
+    try {
+      await replaceJournal(transfer.records);
+    } catch (error) {
+      rollback();
+      throw error;
+    }
+    setJournal(await readJournal());
+    setStored(JOURNAL_CHANGE, Date.now());
+    feed.current = {};
+    setFeedback(feedbackState.current = transfer.feedback);
+    feedbackPersisted.current = true;
+    setWishes(wishState.current = data ? migrateWishes(data.library.items) : transfer.wishes);
+    window.dispatchEvent(new Event(WISH_PRIORITY_EVENT));
+    announce('已恢复想做、审美偏好和手账');
+    closeLayer();
+  }
+
+  const visibleWishes = useMemo(() => data ? wishes.filter(key => photoIndex.has(key)) : wishes, [data, photoIndex, wishes]);
   const wished = useMemo(() => new Set(visibleWishes), [visibleWishes]);
   useEffect(() => {
-    if (!data) return;
-    const sync = () => syncOfflineWishes(data.library.items, wished, data.revision);
+    if (!data || !journal) return;
+    const offlinePhotos = new Set([...wished, ...journal.map(record => record.key)]);
+    const sync = () => syncOfflineWishes(data.library.items, offlinePhotos, data.revision);
     sync();
     window.addEventListener('online', sync);
     return () => window.removeEventListener('online', sync);
-  }, [data, wished]);
+  }, [data, journal, wished]);
   const playing = route.baseView === 'feed';
-  const toast = <div className="toast-region gallery-toast" role="status">{notice && <div className="toast">
+  const journalOpen = Boolean(route.journal && !route.nailId);
+  const toast = <div className="toast-region gallery-toast" data-in-browse={!route.nailId && !journalOpen || undefined} role="status">{notice && <div className="toast">
     {notice.message}{notice.undo && <button type="button" className="toast-action" onClick={() => {
       setNotice(undefined);
       notice.undo?.();
@@ -446,6 +577,13 @@ export function App({ loadHeadingFont }: { loadHeadingFont: () => void }) {
       {!playing
         ? <Gallery data={data} vision={vision} error={error} onRetry={retry} filters={route.filters} wishes={wished}
             noteSearch={noteSearch} onHome={goHome}
+            onRecordWish={stampWish}
+            decisionPanel={route.wishDecision} onDecisionPanel={panel => panel ? openLayer({ wishDecision: panel }) : closeLayer()}
+            wishTools={<>
+              <button type="button" className="button" onClick={() => openLayer({ journal: { view: 'archive' } })}>
+                已做过手账{journal?.length ? ` · ${journal.length}` : ''}</button>
+              <button type="button" className="button" onClick={() => openLayer({ journal: { view: 'transfer' } })}>手账迁移</button>
+            </>}
             galleryOrder={galleryOrders[route.filters.wish ? 'wishes' : 'library']} list={route.list}
             onOpen={openDetail} onWish={toggleWish} galleryRef={gallery}
             onFilters={changeFilters} onScopeChange={switchGalleryScope} onShuffle={shuffleGallery} />
@@ -453,7 +591,7 @@ export function App({ loadHeadingFont }: { loadHeadingFont: () => void }) {
             catalogReady={Boolean(data)} entryCard={entryBatch?.firstKey} entryAhead={entryBatch?.ahead}
             entryRevision={data?.library.updatedAt === swipeEntry?.updatedAt ? swipeEntry?.revision : undefined}
             onFirstPhoto={onFirstPhoto} wishes={visibleWishes} feedback={feedback}
-            onFeedback={persistFeedback} onRate={rateSwipe}
+            onFeedback={persistFeedback} onRate={rateSwipe} onSavePhoto={saveSceneWish}
             session={feed.current} start={route.feedStart} error={error} onRetry={retry} shuffleRef={feedShuffle}
             onNotice={announce} onTag={browseTag} onHome={goHome} onOpen={openDetail} onWishGallery={openWishGallery} />}
     </div>
@@ -461,6 +599,7 @@ export function App({ loadHeadingFont }: { loadHeadingFont: () => void }) {
     {detailNail && detailImage && <Detail key={detailNail.id} nail={detailNail} startImage={detailImage} vision={data ? vision : entryBatch?.vision}
       loadingAlbum={!data} onRetryAlbum={!data && error ? retry : undefined}
       loadingNote={Boolean(detailPath && !detailNotes && noteError !== detailPath)}
+      panel={route.detailPanel} onPanelChange={changeDetailPanel}
       onRetryNote={detailPath && noteError === detailPath ? () => { setNoteError(''); setNoteAttempt(attempt => attempt + 1); } : undefined}
       notice={toast}
       isWished={image => wished.has(wishKey(detailNail, image))}
@@ -472,13 +611,17 @@ export function App({ loadHeadingFont }: { loadHeadingFont: () => void }) {
         updateUrl(params => params.set('photo', imageId(image)), true);
         switchView('feed', { start: { nailId: detailNail.id, imageId: imageId(image), token: Date.now(), similar: true } });
       }} />}
+    {route.journal && journalOpen && <Journal panel={route.journal} records={journal ?? []} photos={photoIndex}
+      notice={toast} onOpen={openDetail} onClose={closeLayer} onSave={saveRecord} onExport={makeBackup} onImport={restoreBackup}
+      onEdit={record => openLayer({ journal: { view: 'record', id: record.id } })} />}
     <div className={`mode-dock-scrim${playing ? ' is-feed' : ''}`} aria-hidden="true" />
     <ModeDock playing={playing} wishActive={route.filters.wish} onChange={nextPlaying => switchView(nextPlaying ? 'feed' : 'gallery', { wish: false })}
       onShuffle={() => {
         const changed = playing ? feedShuffle.current?.() : gallery.current?.shuffle();
-        announce(changed ? playing ? '已为你换一个不同风格的款' : '已随机换换顺序' : '当前没有其他图片可换顺序');
+        if (!changed) announce('当前没有其他图片可换顺序');
+        else if (!playing) announce('已随机换换顺序');
         return Boolean(changed);
       }} />
-    {!(detailNail && detailImage) && toast}
+    {!(detailNail && detailImage) && !journalOpen && toast}
   </>;
 }

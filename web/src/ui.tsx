@@ -27,7 +27,7 @@ export function BrowseHeader({ children, below, wishCount, wishActive, wishPulse
         onClick={() => { setPress(value => value + 1); onWish(); }}>
         <Heart key={press + wishPulse} className={press || wishPulse ? 'wish-pop' : undefined} size={21}
           fill={wishActive ? 'currentColor' : 'none'} aria-hidden="true" />
-        {wishCount > 0 && <span className="wish-count" aria-hidden="true">{wishCount}</span>}
+        {wishCount > 0 && <span className="wish-count" aria-hidden="true"><span className="wish-count-value" key={wishCount}>{wishCount}</span></span>}
       </button>
       {__STUDIO__ && <a className="icon-button studio-entry" href="?studio=collect" aria-label="进入管理台" title="进入管理台">
         <PanelsTopLeft size={19} />

@@ -575,3 +575,19 @@ export function tasteRecipe(profile: TasteProfileState): TasteRecipe {
     avoidItems: rank(['pc', 'cd', 'lf', 'nl', 'ns', 'cx', 'cr'], 5, true),
   };
 }
+
+export function topTasteMatches(candidates: ClusterCard[], profile: TasteProfileState, seen: ReadonlySet<string>) {
+  const means = CHANNEL_WEIGHTS.map((weight, i) => weight * (profile.posteriors[FEATURE_NAMES[i]]?.mu ?? 0));
+  const ranked = candidates.filter(card => !seen.has(card.clusterKey))
+    .map(card => ({ card, affinity: dot(card.meanVec, means) }))
+    .sort((a, b) => b.affinity - a.affinity);
+  const notes = new Set<string>();
+  const matches: ClusterCard[] = [];
+  for (const { card } of ranked) {
+    if (notes.has(card.nail.id)) continue;
+    notes.add(card.nail.id);
+    matches.push(card);
+    if (matches.length === 3) break;
+  }
+  return matches;
+}

@@ -3,7 +3,6 @@
 import argparse
 import json
 import re
-import re
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -113,6 +112,18 @@ def desktop(browser, url, screenshots, errors):
     page.get_by_role("button", name="换换口味").click()
     assert page.evaluate(QUEUE)["exploreBoostSteps"] == 8
     expect(page.get_by_text("已开启探索模式，接下来 8 张将多看不同风格")).to_be_visible()
+    toast = page.locator(".gallery-toast .toast")
+    assert toast.bounding_box()["y"] >= page.locator(".site-header").bounding_box()["height"]
+    assert toast.bounding_box()["y"] < 100
+    expect(toast).to_have_css("background-color", "rgba(255, 253, 251, 0.92)")
+    picture = page.locator(TOP + " .swipe-picture").bounding_box()
+    x, y = picture["x"] + picture["width"] / 2, picture["y"] + picture["height"] / 2
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x + 35, y)
+    expect(page.locator(".gallery-toast[data-in-browse]")).to_have_css("opacity", "0")
+    page.mouse.up()
+    settle(page)
     page.get_by_role("button", name="想做", exact=True).click()
     expect(page.locator(".masonry")).to_be_visible()
     expect(page.locator(".header-wish .wish-count")).to_have_text("1")
@@ -172,14 +183,16 @@ def wishlist_and_recipe(browser, url, errors):
     expect_rating(page, first, "neutral")
     page.keyboard.press("X")
     expect_rating(page, second, "neutral")
-    expect(page.get_by_text("已减少此类推荐")).to_be_visible()
-    page.get_by_role("button", name="撤回", exact=True).click()
-    expect_rating(page, first, "neutral")
+    expect(page.locator(".gallery-toast .toast")).to_have_count(0)
     expect(page.locator(".swipe-hint")).to_have_count(0)
+    page.keyboard.press("Z")
+    expect_rating(page, first, "dislike", "不喜欢")
     page.keyboard.press("ArrowLeft")
     expect_rating(page, second, "neutral")
-    page.keyboard.press("Z")
+    page.keyboard.press("Backspace")
     expect_rating(page, first, "neutral")
+    expect(page.locator(TOP + " .swipe-media button")).to_have_count(1)
+    expect(page.locator(TOP + " .swipe-caption").get_by_role("button", name="喜欢", exact=True)).to_be_visible()
     page.locator(TOP).get_by_role("button", name="喜欢", exact=True).click()
     expect_rating(page, second, "neutral")
     expect(page.locator(".header-wish .wish-count")).to_have_text("1")
@@ -230,6 +243,44 @@ def wishlist_and_recipe(browser, url, errors):
     page.close()
 
 
+def scenarios_and_persona(browser, url, errors):
+    page = browser.new_page(viewport={"width": 390, "height": 844}, reduced_motion="reduce", accept_downloads=True)
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.goto(url)
+    expect(page.get_by_role("main", name="随心选")).to_have_attribute("data-catalog-ready", "true")
+    favorite = current(page)
+    saved_profile = page.evaluate(FEEDBACK)
+    saved_queue = page.evaluate(QUEUE)
+    page.get_by_role("button", name="场景灵感", exact=True).click()
+    page.get_by_role("button", name="海岛度假", exact=True).click()
+    scenario = page.get_by_role("button", name="场景灵感 · 海岛度假", exact=True)
+    expect(scenario).to_be_visible()
+    seasonal_photo = current(page)
+    page.keyboard.press("L")
+    transition = advance(page, seasonal_photo)
+    page.keyboard.press("X")
+    advance(page, transition)
+    assert page.evaluate(FEEDBACK) == saved_profile
+    assert page.evaluate(QUEUE) == saved_queue
+    assert len(page.evaluate(WISHES)) == 1
+    scenario.click()
+    page.get_by_role("button", name="结束场景", exact=True).click()
+    expect_rating(page, favorite, "neutral")
+    for _ in range(6):
+        previous = current(page)
+        page.keyboard.press("L")
+        advance(page, previous)
+    page.get_by_role("button", name="审美配方", exact=True).click()
+    cookbook = page.get_by_role("region", name="我的审美手账")
+    expect(cookbook).to_be_visible()
+    expect(cookbook.locator(".taste-persona-pick")).to_have_count(3)
+    with page.expect_download() as download:
+        cookbook.get_by_role("button", name="保存手账图片", exact=True).click()
+    png = download.value.path().read_bytes()
+    assert png.startswith(b"\x89PNG\r\n\x1a\n") and len(png) > 1_000
+    page.close()
+
+
 def touch_drag(context, page):
     cdp = context.new_cdp_session(page)
 
@@ -249,6 +300,84 @@ def touch_drag(context, page):
         settle(page)
 
     return swipe
+
+
+def journal_transfer(browser, url, errors):
+    root = Path(__file__).resolve().parents[1]
+    notes = json.loads((root / "web/public/data/nails.json").read_text())["items"][:2]
+    keys = [json.dumps([note["id"], note["images"][0].get("imageId") or note["images"][0]["src"]],
+                       ensure_ascii=False, separators=(",", ":")) for note in notes]
+    feedback = {"version": 1, "prior": {"posteriors": {}, "effectiveSteps": 0, "seededFromWishes": False,
+                                       "recentNegatives": []},
+                "ratings": {keys[1]: {"action": "like", "timestamp": 1722222222, "dwellMs": 100, "addedWish": True}}}
+    options = {"viewport": {"width": 390, "height": 844}, "has_touch": True, "is_mobile": True, "reduced_motion": "reduce"}
+    source = browser.new_context(**options)
+    page = source.new_page()
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.add_init_script(f"""if (!sessionStorage.getItem('journal-fixture')) {{
+        localStorage.setItem('yike-photo-wishes-v2', JSON.stringify({json.dumps(keys)}));
+        localStorage.setItem('yike-swipe-feedback-v1', JSON.stringify({json.dumps(feedback)}));
+        sessionStorage.setItem('journal-fixture', '1');
+    }}""")
+    wish_url = url.rstrip("/") + "/?mode=gallery&wish=1"
+    page.goto(wish_url)
+    card = page.locator(".masonry-item").filter(has_text=notes[0]["title"])
+    card.get_by_role("button", name=re.compile("标记已做过")).click()
+    expect(page.locator(".wish-context")).to_contain_text("共 1 张")
+    assert page.evaluate(WISHES) == [keys[1]]
+    expect(card).to_have_count(0)
+    expect(page.locator("dialog[open]")).to_have_count(0)
+    page.get_by_role("button", name=re.compile("已做过手账")).click()
+    archive = page.get_by_role("dialog", name="已做过手账")
+    archive.get_by_role("button", name="编辑记录").click()
+    editor = page.get_by_role("dialog", name="编辑美甲记录")
+    editor.get_by_label("美甲店").fill("周末工作室")
+    editor.get_by_label("实付价格").fill("¥198")
+    editor.get_by_label("耐看度").select_option("4")
+    editor.get_by_label("这次做款的感想").fill("在日光下更柔和")
+    editor.locator('input[type="file"]').set_input_files(root / "web/public/icons/icon-192.png")
+    editor.get_by_role("button", name="保存手账记录").click()
+    expect(editor).to_have_count(0)
+
+    page.reload()
+    expect(archive.get_by_text("周末工作室", exact=True)).to_be_visible()
+    assert archive.get_by_role("img", name="本机纪念照").evaluate("image => image.decode().then(() => image.naturalWidth)") > 0
+    archive.get_by_role("button", name="查看原款").click()
+    expect(page.get_by_role("dialog", name=notes[0]["title"])).to_be_visible()
+    page.go_back()
+    expect(archive).to_be_visible()
+    page.go_back()
+    expect(archive).to_have_count(0)
+
+    page.get_by_role("button", name="手账迁移").click()
+    migration = page.get_by_role("dialog", name="手账迁移")
+    migration.get_by_role("button", name="生成手账迁移码").click()
+    token = migration.get_by_label("迁移码", exact=True)
+    expect(token).to_have_value(re.compile(r"^YN1\."))
+    code = token.input_value()
+    with page.expect_download() as download:
+        migration.get_by_role("button", name="下载备份文件").click()
+    file = json.loads(Path(download.value.path()).read_text())
+    assert file["records"][0]["photo"]["type"] == "image/png"
+
+    target = browser.new_context(**options)
+    received = target.new_page()
+    received.on("pageerror", lambda error: errors.append(str(error)))
+    received.goto(wish_url)
+    received.get_by_role("button", name="手账迁移").click()
+    migration = received.get_by_role("dialog", name="手账迁移")
+    migration.get_by_label("粘贴迁移码").fill(code)
+    migration.get_by_role("button", name="预览备份").click()
+    expect(migration.get_by_text("这份备份含 1 张想做、1 条评价和 1 条手账。", exact=False)).to_be_visible()
+    migration.get_by_role("button", name="确认恢复").click()
+    expect(migration).to_have_count(0)
+    assert received.evaluate(WISHES) == [keys[1]] and received.evaluate(FEEDBACK) == feedback
+    received.get_by_role("button", name=re.compile("已做过手账")).click()
+    archive = received.get_by_role("dialog", name="已做过手账")
+    expect(archive.get_by_text("在日光下更柔和", exact=True)).to_be_visible()
+    assert archive.get_by_role("img", name="本机纪念照").evaluate("image => image.decode().then(() => image.naturalWidth)") > 0
+    source.close()
+    target.close()
 
 
 def feed_viewport(browser, url, errors):
@@ -322,6 +451,7 @@ def feed_viewport(browser, url, errors):
     shuffle.tap()
     assert advance(page, first) != usual_next
     assert page.evaluate(FEEDBACK) == ratings
+    expect(page.locator(".gallery-toast .toast")).to_have_count(0)
     swipe(0, 145)
     expect_rating(page, first, "dislike", "不喜欢")
 
@@ -511,6 +641,64 @@ def gallery_controls(browser, url, errors):
     context.close()
 
 
+def wish_decisions(browser, url, errors):
+    context = browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True, accept_downloads=True)
+    page = context.new_page()
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    public = Path(__file__).resolve().parents[1] / "web/public"
+    notes = json.loads((public / "data/nails.json").read_text())["items"]
+    pairs = [(note["id"], note["images"][0]) for note in notes
+             if note["images"] and (public / note["images"][0]["src"]).is_file()][:5]
+    wishes = [json.dumps([note, image.get("imageId") or image["src"]], separators=(",", ":")) for note, image in pairs]
+    page.add_init_script(f"localStorage.setItem('yike-photo-wishes-v2', {json.dumps(json.dumps(wishes))})")
+    page.goto(url + ("&" if urlsplit(url).query else "?") + "mode=gallery&wish=1&q=无匹配收藏夹条件")
+    expect(page.get_by_text("没有匹配的想做图片")).to_be_visible()
+    compare_entry = page.get_by_role("button", name="30 秒二选一", exact=True)
+    compare_entry.click()
+    compare = page.get_by_role("dialog", name="30 秒二选一")
+    expect(compare).to_be_visible()
+    page.go_back()
+    expect(compare).to_have_count(0)
+    expect(page.get_by_text("没有匹配的想做图片")).to_be_visible()
+    assert parse_qs(urlsplit(page.url).query)["q"] == ["无匹配收藏夹条件"]
+    compare_entry.click()
+    compare.get_by_role("slider", name="同步放大两张图").fill("2")
+    expect(compare.locator('.wish-comparison-frame[data-zoomed="true"]')).to_have_count(2)
+    for round_number in range(1, 5):
+        expect(compare.get_by_text(f"第 {round_number} / 4 轮", exact=True)).to_be_visible()
+        compare.get_by_role("button", name="更想做这张").first.click()
+    expect(compare.get_by_text("本次预约首选")).to_be_visible()
+    compare.get_by_role("button", name="完成", exact=True).click()
+    expect(page.get_by_role("button", name="本次预约首选")).to_be_visible()
+    winner = page.evaluate("JSON.parse(JSON.parse(localStorage.getItem('yike-wish-priority-v1')))[1]")
+    page.get_by_role("group", name="当前筛选条件").get_by_role("button", name="清空", exact=True).click()
+    first = page.locator(".masonry-item").first
+    expect(first).to_have_attribute("data-photo", winner)
+    page.reload()
+    expect(first).to_have_attribute("data-photo", winner)
+    expect(first).to_have_attribute("data-wish-priority", "true")
+
+    page.get_by_role("button", name="拼配卡", exact=True).click()
+    mix = page.get_by_role("dialog", name="拼配卡")
+    choices = mix.get_by_role("group", name="想做款式").get_by_role("button")
+    save = mix.get_by_role("button", name="保存拼配卡")
+    expect(save).to_be_disabled()
+    choices.nth(0).click()
+    choices.nth(1).click()
+    mix.get_by_role("button", name="主色与跳色").click()
+    expect(mix.get_by_text("跳色款", exact=True)).to_be_visible()
+    page.set_viewport_size({"width": 320, "height": 568})
+    expect(save).to_be_in_viewport()
+    with page.expect_download() as download:
+        save.click()
+    picture = Path(download.value.path()).read_bytes()
+    assert picture.startswith(b"\x89PNG\r\n\x1a\n") and len(picture) > 10_000
+    page.go_back()
+    expect(mix).to_have_count(0)
+    expect(first).to_have_attribute("data-photo", winner)
+    context.close()
+
+
 def detail_loading(browser, url, errors):
     context = browser.new_context(viewport={"width": 393, "height": 852}, has_touch=True, is_mobile=True,
                                   permissions=["clipboard-read", "clipboard-write"])
@@ -539,7 +727,7 @@ def detail_loading(browser, url, errors):
     expect(stage).to_have_attribute("data-catalog-ready", "false")
     expect(page.locator(TOP)).to_have_attribute("data-photo", selected)
     expect(page.locator(TOP + " .photo.loaded img")).to_be_visible()
-    page.get_by_role('button', name='原帖', exact=True).click()
+    page.locator(TOP + ' .swipe-picture').click()
     detail = page.locator("dialog[open].detail-dialog")
     carousel = detail.locator(".detail-carousel")
     counter = detail.locator(".detail-image-tools .mono")
@@ -566,7 +754,7 @@ def detail_loading(browser, url, errors):
             return show.call(this);
         };
     }""")
-    page.get_by_role('button', name='原帖 10 图', exact=True).click()
+    page.locator(TOP + ' h2 button').click()
     assert page.evaluate("window.albumOpening") == {"photos": 1, "thumbs": 0}
     expect(carousel.locator("img")).to_have_count(3)
     expect(detail.locator(".thumb")).to_have_count(10)
@@ -666,6 +854,86 @@ def detail_loading(browser, url, errors):
     context.close()
 
 
+def detail_tools(browser, url, errors):
+    public = Path(__file__).resolve().parents[1] / 'web/public'
+    library = json.loads((public / 'data/nails.json').read_text())
+    nail = next(note for note in library['items'] if note['id'] == 'nail_6a6b6024000000002202e3da')
+    source, representative = (nail['images'][index]['imageId'] for index in (0, 4))
+    context = browser.new_context(viewport={'width': 393, 'height': 852}, has_touch=True, is_mobile=True,
+                                  accept_downloads=True)
+    page = context.new_page()
+    page.on('pageerror', lambda error: errors.append(str(error)))
+    page.add_init_script("""(() => {
+        class Lock extends EventTarget {
+            released = false;
+            async release() { this.released = true; this.dispatchEvent(new Event('release')); }
+        }
+        window.testWakeLocks = [];
+        Object.defineProperty(navigator, 'wakeLock', { value: { request: async () => {
+            const lock = new Lock(); window.testWakeLocks.push(lock); return lock;
+        } } });
+        Object.defineProperty(DeviceOrientationEvent, 'requestPermission', { value: async () => 'granted' });
+    })();""")
+    page.goto(f"{url}?nail={nail['id']}&photo={source}")
+    detail = page.locator('dialog[open].detail-dialog')
+    counter = detail.locator('.detail-image-tools .mono')
+    expect(counter).to_have_text('1 / 10')
+    drawer = page.get_by_role('dialog', name='本帖不同设计')
+    trigger = detail.get_by_role('button', name='平铺本帖全部 3 款不同设计')
+    trigger.click()
+    expect(drawer.locator('.detail-design-card')).to_have_count(3)
+    page.go_back()
+    expect(drawer).to_have_count(0)
+    expect(counter).to_have_text('1 / 10')
+    trigger.click()
+    drawer.get_by_role('button', name='加入想做 · 设计 2').click()
+    expect(drawer.get_by_role('button', name='取消想做 · 设计 2')).to_have_attribute('aria-pressed', 'true')
+    assert json.dumps([nail['id'], representative], separators=(',', ':')) in page.evaluate(WISHES)
+    drawer.get_by_role('button', name='查看设计 2').click()
+    expect(drawer).to_have_count(0)
+    expect(counter).to_have_text('5 / 10')
+    assert parse_qs(urlsplit(page.url).query)['photo'] == [representative]
+
+    detail.get_by_role('button', name='到店沟通卡', exact=True).click()
+    artist = page.get_by_role('dialog', name='到店美甲师沟通卡')
+    expect(artist.get_by_text('屏幕常亮中')).to_be_visible()
+    expect(artist.locator('dl dt')).to_have_count(4)
+    artist.get_by_label('我的微调').fill('无名指留蝴蝶结')
+    artist.get_by_role('button', name='甲型做短一点', exact=True).click()
+    expect(artist.get_by_label('我的微调')).to_have_value('无名指留蝴蝶结\n甲型做短一点')
+    with page.expect_download() as pending:
+        artist.get_by_role('button', name='保存询价图').click()
+    with pending.value.path().open('rb') as downloaded:
+        header = downloaded.read(24)
+    assert header[:8] == b'\x89PNG\r\n\x1a\n' and int.from_bytes(header[16:20], 'big') == 1080
+    artist.get_by_role('button', name='关闭', exact=True).click()
+    expect(artist).to_have_count(0)
+    assert page.evaluate('window.testWakeLocks.every(lock => lock.released)')
+    detail.get_by_role('button', name='到店沟通卡', exact=True).click()
+    expect(artist.get_by_label('我的微调')).to_have_value('无名指留蝴蝶结\n甲型做短一点')
+    page.go_back()
+    expect(artist).to_have_count(0)
+
+    detail.get_by_role('button', name='肤色试色镜', exact=True).click()
+    trial = page.get_by_role('dialog', name='肤色与双光源试色镜')
+    trial.get_by_role('button', name='小麦肤', exact=True).click()
+    trial.get_by_role('button', name='室内暖光', exact=True).click()
+    expect(trial.get_by_role('img', name='小麦肤 · 室内暖光 · 猫眼试色示意')).to_be_visible()
+    box = trial.locator('.trial-preview').bounding_box()
+    page.mouse.move(box['x'] + box['width'] * .2, box['y'] + 50)
+    page.mouse.down()
+    page.mouse.move(box['x'] + box['width'] * .72, box['y'] + 50, steps=4)
+    page.mouse.up()
+    expect(trial.get_by_role('slider')).to_have_value('72')
+    trial.get_by_role('button', name='开启倾斜追光', exact=True).click()
+    page.evaluate('dispatchEvent(new DeviceOrientationEvent("deviceorientation", {gamma: 24}))')
+    expect(trial.get_by_role('slider')).to_have_value('85')
+    page.go_back()
+    expect(trial).to_have_count(0)
+    expect(counter).to_have_text('5 / 10')
+    context.close()
+
+
 def record_swipe_transition(page):
     page.locator(TOP).evaluate("""card => {
         const stack = card.parentElement;
@@ -718,7 +986,8 @@ def touch(browser, url, screenshots, errors):
     assert len(frames) > 1, frames
     assert min(frame["x"] for frame in frames) >= 129, frames[:3]
     assert max(frame["x"] for frame in frames) > card_width, frames[-3:]
-    assert all(abs(frame["y"]) < 2 and abs(frame["nextY"]) < 2 for frame in frames), frames[:3]
+    assert all(abs(frame["y"]) < 6 and abs(frame["nextY"]) < 2 for frame in frames), frames[:3]
+    assert any(abs(frame["y"]) > 2 for frame in frames), frames[:3]
     assert page.evaluate(QUEUE)["currentIndex"] == 1
     assert len(page.evaluate(WISHES)) == 1
 
@@ -902,14 +1171,18 @@ def main():
             errors = []
             desktop(browser, args.url, args.screenshots, errors)
             wishlist_and_recipe(browser, args.url, errors)
+            scenarios_and_persona(browser, args.url, errors)
+            journal_transfer(browser, args.url, errors)
             touch(browser, args.url, args.screenshots, errors)
             feed_viewport(browser, args.url, errors)
             gallery_controls(browser, args.url, errors)
+            wish_decisions(browser, args.url, errors)
             detail_loading(browser, args.url, errors)
+            detail_tools(browser, args.url, errors)
             last_card(browser, args.url, errors)
             startup(browser, args.url, errors)
             assert not errors, errors
-    print("Passed: navigation, wishlist undo, visual search and IME, recipe actions, feed gestures and keyboard, detail zoom and sharing.")
+    print("Passed: feed, gallery, detail, scenario and persona, wishlist decisions, in-store tools, and journal transfer.")
 
 
 if __name__ == "__main__":

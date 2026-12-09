@@ -44,6 +44,13 @@
 }
 
 .detail-dialog .detail-follow-ups:empty { display: none; }
+.detail-dialog .detail-feature-actions {
+  display: flex;
+  flex: 0 0 100%;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.detail-dialog .detail-feature-actions .button { padding-inline: 12px; }
 .detail-dialog .detail-follow-ups .button svg { margin-inline-start: 2px; }
 .detail-dialog .detail-tags li { padding: 0; background: none; }
 .detail-dialog .detail-tags li .pill { padding-inline: 10px; }
@@ -68,7 +75,7 @@
   font-size: 16px;
 }
 
-.detail-dialog .gallery-toast { bottom: max(16px, env(safe-area-inset-bottom)); }
+.detail-dialog .gallery-toast { top: max(12px, env(safe-area-inset-top)); bottom: auto; }
 .detail-dialog .detail-share-toast { bottom: max(76px, calc(env(safe-area-inset-bottom) + 60px)); }
 
 @media (max-width: 767px) {
