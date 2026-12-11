@@ -591,15 +591,27 @@ export function App({ loadHeadingFont, onStartupReady }: { loadHeadingFont: () =
     const key = wishKey(nail, image);
     if (stamping.current.has(key) || !wishState.current.includes(key)) return false;
     stamping.current.add(key);
+    const record = newJournalRecord(key, nail.title);
+    let recordWritten = false;
     try {
-      await updateRecord(newJournalRecord(key, nail.title));
+      await saveJournalRecord(record);
+      recordWritten = true;
+      const nextWishes = wishState.current.filter(wish => wish !== key);
+      if (!setStored(WISH_KEY, nextWishes)) {
+        await deleteJournalRecord(record.id).catch(() => {});
+        announce('浏览器暂时无法保存想做记录');
+        return false;
+      }
+      setWishes(wishState.current = nextWishes);
       const current = latestFeedback();
       const next = current && releaseSwipeWish(current, key);
       if (next && next !== current) persistFeedback(next);
-      if (!persistWishes(wishState.current.filter(wish => wish !== key))) return false;
+      setJournal(await readJournal().catch(() => [record]));
+      setStored(JOURNAL_CHANGE, Date.now());
       announce('已盖章，收进已做过手账');
       return true;
     } catch {
+      if (recordWritten) await deleteJournalRecord(record.id).catch(() => {});
       announce('盖章失败，请重试');
       return false;
     } finally {

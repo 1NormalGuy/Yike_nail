@@ -1,4 +1,4 @@
-import { Component, createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { Component, createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { ArrowUp, Check, ChevronLeft, ChevronRight, ExternalLink, Heart, ImageOff, LayoutGrid, PanelsTopLeft, RotateCw, Sparkles, X } from 'lucide-react';
 import { asset, dimensions, feedPhotoAsset, photoAsset, toggleValue, type Catalog, type Dimension, type NailImage, type Taxonomy } from './data';
 
@@ -456,12 +456,36 @@ function spawnDialogExitGhost(
   innerClone.addEventListener('animationend', onEnd);
 }
 
-function EdgeBack({ onBack }: { onBack: () => void }) {
+function suppressNextClick(windowMs = 360) {
+  const armedAt = performance.now();
+  const clear = () => {
+    window.removeEventListener('click', block, true);
+    window.removeEventListener('pointerdown', clear, true);
+    window.clearTimeout(timer);
+  };
+  const block = (event: MouseEvent) => {
+    clear();
+    if (performance.now() - armedAt <= windowMs) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  };
+  const timer = window.setTimeout(clear, windowMs);
+  window.addEventListener('pointerdown', clear, true);
+  window.addEventListener('click', block, true);
+}
+
+function EdgeBack({ onBack, dialogRef, innerRef }: {
+  onBack: () => void;
+  dialogRef: RefObject<HTMLDialogElement | null>;
+  innerRef: RefObject<HTMLDivElement | null>;
+}) {
   const requestClose = useContext(DialogCloseContext);
   const returnAnim = useRef<Animation>(undefined);
   const swipe = useRef<{
     pointer: number; x: number; y: number; lastX: number; lastY: number; baseX: number; dragX: number;
-    time: number; horizontal?: boolean; dialog: HTMLDialogElement | null; inner: HTMLElement | null;
+    caughtReturn: boolean; time: number; horizontal?: boolean;
+    dialog: HTMLDialogElement | null; inner: HTMLElement | null;
   }>(undefined);
 
   function finish(cancelled = false) {
@@ -475,9 +499,14 @@ function EdgeBack({ onBack }: { onBack: () => void }) {
     const duration = Math.max(1, performance.now() - start.time);
     const progress = Math.min(1, dragX / Math.max(1, window.innerWidth));
     const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const shouldClose = !cancelled && start.horizontal
-      && ((dragX >= 64 && freshDx >= -6) || (freshDx >= 32 && freshDx / duration >= 0.45))
-      && Math.max(dragX, freshDx) >= dy * 1.35;
+    const freshIntent = start.caughtReturn
+      ? freshDx >= 14 && freshDx >= dy * 1.35
+      : freshDx >= dy * 1.35;
+    const shouldClose = !cancelled && Boolean(start.horizontal) && freshIntent
+      && (dragX >= 64 || (freshDx >= 32 && freshDx / duration >= 0.45));
+    if (start.horizontal || start.caughtReturn || Math.hypot(freshDx, dy) >= 10) {
+      suppressNextClick();
+    }
     if (dialog) dialog.dataset.entered = 'true';
     if (shouldClose) {
       if (requestClose) requestClose(onBack, 'edge', reduced ? 0 : dragX, reduced ? 0 : progress);
@@ -489,7 +518,7 @@ function EdgeBack({ onBack }: { onBack: () => void }) {
       }
       return;
     }
-    if (start.horizontal && dragX > 0 && inner && !reduced && typeof inner.animate === 'function') {
+    if ((start.horizontal || start.caughtReturn) && dragX > 0 && inner && !reduced && typeof inner.animate === 'function') {
       if (dialog) dialog.dataset.returningBack = 'true';
       if (dialog) {
         delete dialog.dataset.draggingBack;
@@ -518,8 +547,8 @@ function EdgeBack({ onBack }: { onBack: () => void }) {
   return <div className="dialog-back-edge" aria-hidden="true"
     onPointerDown={event => {
       if (event.pointerType !== 'touch' || !event.isPrimary) return;
-      const dialog = event.currentTarget.closest('dialog');
-      const inner = event.currentTarget.parentElement;
+      const dialog = dialogRef.current;
+      const inner = innerRef.current;
       const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
       let baseX = 0;
       if (returnAnim.current && inner) {
@@ -528,12 +557,13 @@ function EdgeBack({ onBack }: { onBack: () => void }) {
         returnAnim.current = undefined;
         if (dialog) delete dialog.dataset.returningBack;
       }
+      const caughtReturn = baseX > 2;
       swipe.current = {
         pointer: event.pointerId, x: event.clientX, y: event.clientY,
         lastX: event.clientX, lastY: event.clientY, baseX, dragX: baseX,
-        time: performance.now(), horizontal: baseX > 2 ? true : undefined, dialog, inner,
+        caughtReturn, time: performance.now(), horizontal: caughtReturn ? true : undefined, dialog, inner,
       };
-      if (baseX > 2 && dialog && !reduced) {
+      if (caughtReturn && dialog && !reduced) {
         dialog.dataset.entered = 'true';
         dialog.dataset.draggingBack = 'true';
         dialog.style.setProperty('--edge-drag-x', `${baseX}px`);
@@ -636,7 +666,8 @@ export function Dialog({ title, onClose, onEdgeBack, onEnterEnd, canDismiss, top
         if (event.target !== event.currentTarget) return;
         if (ref.current) ref.current.dataset.entered = 'true';
         latest.current.onEnterEnd?.();
-      }}>{children}{onEdgeBack && <EdgeBack onBack={onEdgeBack} />}</div>
+      }}>{children}</div>
+      {onEdgeBack && <EdgeBack onBack={onEdgeBack} dialogRef={ref} innerRef={innerRef} />}
     </dialog>
   </DialogCloseContext.Provider>;
 }

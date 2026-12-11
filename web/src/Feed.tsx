@@ -751,14 +751,8 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
       bounce.current?.cancel();
       const matrix = card ? new DOMMatrixReadOnly(getComputedStyle(card).transform) : undefined;
       const touchPivot = interruptingReturn.touch?.pivot ?? computedPivot;
-      let liveX = matrix?.m41 ?? 0;
-      let liveY = matrix?.m42 ?? 0;
-      if (matrix && card instanceof HTMLElement && card.clientWidth && card.clientHeight) {
-        const ox = (touchPivot.x - 0.5) * card.clientWidth;
-        const oy = (touchPivot.y - 0.5) * card.clientHeight;
-        liveX = matrix.m41 - ox + (ox * matrix.a + oy * matrix.c);
-        liveY = matrix.m42 - oy + (ox * matrix.b + oy * matrix.d);
-      }
+      const liveX = matrix?.m41 ?? 0;
+      const liveY = matrix?.m42 ?? 0;
       const liveDelta = interruptingReturn.axis === 'x' ? liveX : liveY;
       const horizontalThreshold = Math.min(96, 0.24 * bounds.width);
       const verticalThreshold = Math.min(84, 0.16 * bounds.height);
@@ -858,7 +852,7 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
     if (!cancelled && active.axis) {
       const duration = Math.max(1, performance.now() - active.time);
       const axisValid = active.caughtReturn
-        ? Math.abs(active.axis === 'x' ? freshDx : freshDy) >= TAP_SLOP
+        ? Math.abs(active.axis === 'x' ? freshDx : freshDy) >= TAP_SLOP && dominantAxis(freshDx, freshDy) === active.axis
         : active.axis === dominantAxis(rawDx, rawDy);
       if (axisValid && active.axis === 'x' && !active.afterSlide) {
         const passedDistance = horizontal >= active.horizontalThreshold

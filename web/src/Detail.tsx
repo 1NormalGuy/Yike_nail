@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Grid2X2, Maximize2, Minimize2, Play, Share2, Sparkles } from 'lucide-react';
 import { dimensions, feedPhotoAsset, imageId, photoAsset, type Dimension, type Nail, type NailImage } from './data';
 import type { DetailPanel } from './DetailFeatures';
@@ -167,16 +167,20 @@ function DetailBody({ nail, startImage, vision, libraryItems, loadingAlbum, onRe
   const index = Math.max(0, nail.images.findIndex(image => imageId(image) === selectedId));
   const image = nail.images[index];
   const [share, setShare] = useState<{ copied: boolean; url: string }>();
-  const [outgoingSrc, setOutgoingSrc] = useState(() =>
+  const [outgoingSrc] = useState(() =>
     hydrated && !matchMedia('(prefers-reduced-motion: reduce)').matches && swapHandoff?.key === `${nail.id}:${imageId(startImage)}`
       ? swapHandoff.fromSrc
       : '');
+  const [outgoingPhase, setOutgoingPhase] = useState<'holding' | 'fading' | 'done'>(() => outgoingSrc ? 'holding' : 'done');
   const articleRef = useRef<HTMLElement>(null);
   const carousel = useRef<HTMLDivElement>(null);
   const currentIndex = useRef(index);
   const imageChange = useRef<{ timer: number; image: NailImage } | undefined>(undefined);
   const zoom = useDetailZoom(carousel, image);
   const isZoomed = zoom.view.scale > 1;
+  const startSwapFade = useCallback(() => {
+    setOutgoingPhase(phase => phase === 'holding' ? 'fading' : phase);
+  }, []);
 
   useLayoutEffect(() => { currentIndex.current = index; onCurrentImageChange(image); }, [index, image, onCurrentImageChange]);
 
@@ -193,11 +197,32 @@ function DetailBody({ nail, startImage, vision, libraryItems, loadingAlbum, onRe
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [nail.id]);
 
+  useLayoutEffect(() => {
+    if (outgoingPhase !== 'holding') return;
+    const previewUrl = feedPhotoAsset(image);
+    const probe = new Image();
+    probe.src = previewUrl;
+    if (probe.complete && probe.naturalWidth > 0) {
+      setOutgoingPhase('fading');
+      return;
+    }
+    let active = true;
+    probe.onload = () => { if (active) setOutgoingPhase(phase => phase === 'holding' ? 'fading' : phase); };
+    const maxHoldTimer = window.setTimeout(() => {
+      if (active) setOutgoingPhase(phase => phase === 'holding' ? 'fading' : phase);
+    }, 4000);
+    return () => {
+      active = false;
+      probe.onload = null;
+      window.clearTimeout(maxHoldTimer);
+    };
+  }, [outgoingPhase, image]);
+
   useEffect(() => {
-    if (!outgoingSrc) return;
-    const timer = window.setTimeout(() => setOutgoingSrc(''), 200);
+    if (outgoingPhase !== 'fading') return;
+    const timer = window.setTimeout(() => setOutgoingPhase('done'), 220);
     return () => window.clearTimeout(timer);
-  }, [outgoingSrc]);
+  }, [outgoingPhase]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -387,13 +412,16 @@ function DetailBody({ nail, startImage, vision, libraryItems, loadingAlbum, onRe
               <div className="zoom-image" data-tracking={selected && zoom.tracking}
                 style={selected ? { transform: imageTransform, transformOrigin: origin } : undefined}>
                 {showPhoto && <Photo image={photo} alt={`${nail.title}，第 ${step + 1} 张`} eager
-                  underlay={previewUrl !== fullUrl ? previewUrl : undefined} priority={selected ? 'high' : 'low'} />}
+                  underlay={previewUrl !== fullUrl ? previewUrl : undefined} priority={selected ? 'high' : 'low'}
+                  onSettled={selected ? startSwapFade : undefined} />}
               </div>
             </button>;
           })}
         </div>
-        {outgoingSrc && <img className="detail-swap-outgoing" src={outgoingSrc} alt="" aria-hidden="true"
-          onAnimationEnd={() => setOutgoingSrc('')} />}
+        {outgoingSrc && outgoingPhase !== 'done' && <img className="detail-swap-outgoing"
+          data-fading={outgoingPhase === 'fading' || undefined}
+          src={outgoingSrc} alt="" aria-hidden="true"
+          onAnimationEnd={() => setOutgoingPhase('done')} />}
         <button type="button" className="icon-button zoom-indicator" aria-pressed={isZoomed}
           aria-label={isZoomed ? '缩小图片' : '放大图片'} onClick={() => zoom.toggle()}>
           <IconSwap second={isZoomed} firstIcon={<Maximize2 size={18} />} secondIcon={<Minimize2 size={18} />} />

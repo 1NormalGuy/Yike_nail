@@ -165,28 +165,35 @@ function FilterSheet({ catalog, colorLabels, initial, countMatches, unit, wish, 
 function useMasonry() {
   const cards = useRef(new Set<HTMLDivElement>());
   const added = useRef(new Set<HTMLDivElement>());
+  const measured = useRef(new WeakMap<Element, { width: number; span: number }>());
   const observer = useRef<ResizeObserver>(undefined);
 
-  function setHeight(element: Element, height: number) {
-    if (element.parentElement) element.parentElement.style.setProperty('--card-height', String(Math.ceil(height)));
+  function setHeight(element: Element, rect: DOMRectReadOnly) {
+    const parent = element.parentElement;
+    if (!parent) return;
+    const span = Math.ceil(rect.height);
+    const prev = measured.current.get(element);
+    if (prev && Math.abs(rect.width - prev.width) < 0.5 && Math.abs(span - prev.span) <= 2) return;
+    measured.current.set(element, { width: rect.width, span });
+    parent.style.setProperty('--card-height', String(span));
   }
 
   useLayoutEffect(() => {
     if (typeof ResizeObserver !== 'function') {
-      const resize = () => [...cards.current].map(card => [card, card.getBoundingClientRect().height] as const)
-        .forEach(([card, height]) => setHeight(card, height));
+      const resize = () => [...cards.current].map(card => [card, card.getBoundingClientRect()] as const)
+        .forEach(([card, rect]) => setHeight(card, rect));
       window.addEventListener('resize', resize);
       return () => window.removeEventListener('resize', resize);
     }
-    const pending = new Map<Element, number>();
+    const pending = new Set<Element>();
     let frame = 0;
     const resize = new ResizeObserver(entries => {
       for (const { target } of entries) {
-        pending.set(target, target.getBoundingClientRect().height);
+        pending.add(target);
       }
       if (!frame) frame = window.requestAnimationFrame(() => {
         frame = 0;
-        pending.forEach((height, card) => { if (card.isConnected) setHeight(card, height); });
+        pending.forEach(card => { if (card.isConnected) setHeight(card, card.getBoundingClientRect()); });
         pending.clear();
       });
     });
@@ -196,8 +203,8 @@ function useMasonry() {
   }, []);
 
   useLayoutEffect(() => {
-    [...added.current].map(card => [card, card.getBoundingClientRect().height] as const)
-      .forEach(([card, height]) => setHeight(card, height));
+    [...added.current].map(card => [card, card.getBoundingClientRect()] as const)
+      .forEach(([card, rect]) => setHeight(card, rect));
     added.current.clear();
   });
 

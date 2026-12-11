@@ -204,10 +204,15 @@ button:disabled { cursor: default; opacity: .45; }
 .wish-count[data-trend="enter"] { animation: badge-enter 180ms var(--ease-out-back); }
 .wish-count[data-trend="exit"] { animation: badge-exit 130ms var(--ease-exit) forwards; }
 .wish-count-track {
-  position: relative; display: grid; place-items: center; min-width: 1ch; height: 12px; overflow: clip;
+  display: inline-grid; place-items: center; min-width: 1ch; height: 12px; overflow: clip;
+}
+.wish-count-track > .wish-count-value,
+.wish-count-track[data-prev]::before,
+.wish-count-track[data-exit]::before {
+  grid-area: 1 / 1;
 }
 .wish-count-track::before {
-  position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none;
+  display: grid; place-items: center; pointer-events: none;
 }
 .wish-count-track[data-prev]::before { content: attr(data-prev); }
 .wish-count-track[data-exit]::before { content: attr(data-exit); }
@@ -508,12 +513,12 @@ html:not(:has(dialog[open])) .site-header { view-transition-name: site-header; }
   background: var(--backdrop-sheet);
   backdrop-filter: none; -webkit-backdrop-filter: none;
 }
-.dialog-exit-ghost .dialog-inner { animation: dialog-out var(--dur-exit) var(--ease-exit) forwards; }
+.dialog-exit-ghost[data-closing] > .dialog-inner { animation: dialog-out var(--dur-exit) var(--ease-exit) forwards; }
 .dialog-exit-ghost .dialog-exit-chrome { animation: dialog-chrome-out var(--dur-exit) var(--ease-exit) forwards; }
-.dialog-exit-ghost.filter-dialog:not([data-closing="edge"]) .dialog-inner { animation: filter-out var(--dur-exit) var(--ease-exit) forwards; }
-.dialog-exit-ghost[data-closing="edge"] .dialog-inner { animation: dialog-edge-out 150ms var(--ease-exit) forwards; }
-.dialog[data-entered] .dialog-inner, .dialog[data-entered]::backdrop { animation: none; }
-.dialog[data-dragging-back] .dialog-inner {
+.dialog-exit-ghost.filter-dialog:not([data-closing="edge"]) > .dialog-inner { animation: filter-out var(--dur-exit) var(--ease-exit) forwards; }
+.dialog-exit-ghost[data-closing="edge"] > .dialog-inner { animation: dialog-edge-out 150ms var(--ease-exit) forwards; }
+.dialog[data-entered] > .dialog-inner, .dialog[data-entered]::backdrop { animation: none; }
+.dialog[data-dragging-back] > .dialog-inner {
   animation: none !important; transition: none !important;
   transform: translate3d(var(--edge-drag-x, 0px), 0, 0);
   will-change: transform;
@@ -860,12 +865,12 @@ body:has(.feed-home[data-interacting]) .gallery-toast[data-in-browse] :is(.toast
   .search-box input { font-size: 16px; }
   .gallery-shell { padding-top: 8px; }
   .filter-dialog { width: 100%; max-width: none; margin: auto 0 0; }
-  .filter-dialog .dialog-inner { border-radius: var(--radius-lg) var(--radius-lg) 0 0; padding-bottom: max(16px, env(safe-area-inset-bottom)); }
+  .filter-dialog > .dialog-inner { border-radius: var(--radius-lg) var(--radius-lg) 0 0; padding-bottom: max(16px, env(safe-area-inset-bottom)); }
   /* Keep only the full-screen album visible behind Safari chrome. */
   body:has(.detail-dialog[open]:not([data-dragging-back]):not([data-returning-back])) .feed-home { visibility: hidden; }
   .detail-dialog { position: fixed; inset: 0; width: 100%; height: 100%; max-height: none; border-radius: 0; background: var(--bg-canvas); }
   .detail-dialog::backdrop { backdrop-filter: none; -webkit-backdrop-filter: none; background: var(--bg-canvas); }
-  .detail-dialog .dialog-inner { height: 100%; max-height: none; padding-bottom: env(safe-area-inset-bottom); animation: sheet-in 240ms var(--ease-spring); border-radius: 0; }
+  .detail-dialog > .dialog-inner { height: 100%; max-height: none; padding-bottom: env(safe-area-inset-bottom); animation: sheet-in 240ms var(--ease-spring); border-radius: 0; }
   .detail-dialog[data-dragging-back], .detail-dialog[data-returning-back] { background: transparent; }
   .detail-dialog[data-dragging-back]::backdrop, .detail-dialog[data-returning-back]::backdrop { background: var(--backdrop-sheet); }
   .detail-dialog[data-returning-back]::backdrop { transition: opacity 180ms var(--ease-spring); opacity: 1; }
@@ -875,7 +880,7 @@ body:has(.feed-home[data-interacting]) .gallery-toast[data-in-browse] :is(.toast
     background: var(--backdrop-sheet);
     backdrop-filter: none; -webkit-backdrop-filter: none;
   }
-  .dialog-exit-ghost.detail-dialog:not([data-closing="edge"]) .dialog-inner { animation: sheet-out var(--dur-exit) var(--ease-exit) forwards; }
+  .dialog-exit-ghost.detail-dialog:not([data-closing="edge"]) > .dialog-inner { animation: sheet-out var(--dur-exit) var(--ease-exit) forwards; }
   .detail-opening .dialog-inner { will-change: transform, opacity; }
   .detail-carousel { contain: layout style paint; }
   .detail-dismiss .close-button { top: var(--status-bar-height); }
@@ -923,7 +928,7 @@ body:has(.feed-home[data-interacting]) .gallery-toast[data-in-browse] :is(.toast
   .mode-dock button:active, .header-wish:active, .taste-toggle:active:not(:disabled) .taste-chip,
   .gallery-tool:active:not(:disabled), :is(.button, .icon-button, .wish-button, .text-button, .thumb):active:not(:disabled) { transform: none; }
   .nail-card, .nail-card:hover { transform: none; transition: none; }
-  .detail-dialog .dialog-inner { animation: none; }
+  .detail-dialog > .dialog-inner { animation: none; }
   .swipe-stack[data-sliding] .swipe-card { transition: none; }
   .swipe-card[data-position="0"] { transform: none !important; }
   .swipe-card:not([data-position="0"]) { visibility: hidden; }
