@@ -5,7 +5,7 @@ import type { DetailPanel } from './DetailFeatures';
 import { useDetailZoom } from './detailZoom';
 import { photoPalette, readPhotoVision } from './photoVision';
 import { buildClusterCandidates, similarClusters, type VisionIndex } from './recommend';
-import { Arrow, CloseButton, Dialog, Palette, Photo, SourceLink, Thumbnails, ToolBoundary, ToolLoading, warmPhoto, WishButton } from './ui';
+import { IconSwap, Arrow, CloseButton, Dialog, Palette, Photo, SourceLink, Thumbnails, ToolBoundary, ToolLoading, warmPhoto, WishButton } from './ui';
 import './detail.css';
 
 export type DetailTag = { label: string; dimension?: Dimension | 'colors' };
@@ -17,32 +17,52 @@ function NotePreview({ text }: { text: string }) {
   const id = useId();
   const paragraph = useRef<HTMLParagraphElement>(null);
   const [expanded, setExpanded] = useState(false);
-  const [long, setLong] = useState(false);
+  const [settled, setSettled] = useState(false);
+  const [heights, setHeights] = useState<{ collapsed: number; full: number }>();
 
   useLayoutEffect(() => {
     const element = paragraph.current;
     if (!element) return;
     const measure = () => {
-      const line = Number.parseFloat(getComputedStyle(element).lineHeight);
-      setLong(element.getBoundingClientRect().height > 3 * line + 1);
+      const line = Number.parseFloat(getComputedStyle(element).lineHeight) || 23.8;
+      const collapsed = Math.ceil(3 * line);
+      const full = Math.ceil(element.scrollHeight);
+      setHeights(full > collapsed + 1 ? { collapsed, full } : undefined);
     };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
-  }, []);
+  }, [text]);
+
+  const long = Boolean(heights);
+  const style = heights
+    ? { maxHeight: expanded ? (settled ? 'none' : `${heights.full}px`) : `${heights.collapsed}px` }
+    : undefined;
 
   return <div className="detail-note">
-    <div id={id} className="detail-note-preview" data-expanded={expanded} data-long={long}>
+    <div id={id} className="detail-note-preview" data-expanded={expanded} data-long={long} style={style}
+      onTransitionEnd={event => {
+        if (event.target === event.currentTarget && event.propertyName === 'max-height' && expanded) setSettled(true);
+      }}>
       <p className="note-text" ref={paragraph}>{text}</p>
     </div>
     {long && <button type="button" className="text-button" aria-controls={id} aria-expanded={expanded}
-      onClick={() => setExpanded(!expanded)}>{expanded ? '收起正文' : '展开全部'}</button>}
+      onClick={() => {
+        if (expanded && heights && settled) {
+          const preview = paragraph.current?.parentElement;
+          if (preview) {
+            preview.style.maxHeight = `${heights.full}px`;
+            void preview.offsetHeight;
+          }
+        }
+        setSettled(false);
+        setExpanded(!expanded);
+      }}>{expanded ? '收起正文' : '展开全部'}</button>}
   </div>;
 }
 
-export function Detail({ nail, startImage, vision, libraryItems, loadingAlbum, onRetryAlbum, loadingNote, onRetryNote,
-  isWished, isPhotoWished, onClose, onWish, onWishPhoto, onSelectSimilar, onPlay, onTag, onImageChange, notice, panel: activePanel, onPanelChange }: {
+interface DetailProps {
   nail: Nail; startImage: NailImage; isWished: (image: NailImage) => boolean;
   isPhotoWished?: (nail: Nail, image: NailImage) => boolean;
   vision?: VisionIndex; libraryItems?: Nail[]; loadingAlbum: boolean; onRetryAlbum?: () => void; loadingNote?: boolean; onRetryNote?: () => void;
@@ -51,34 +71,93 @@ export function Detail({ nail, startImage, vision, libraryItems, loadingAlbum, o
   onPlay?: (image: NailImage) => void;
   onTag?: (tag: DetailTag) => void; onImageChange: (image: NailImage) => void; notice?: ReactNode;
   panel?: DetailPanel; onPanelChange: (panel?: DetailPanel, selected?: NailImage) => void;
+}
+
+export function Detail(props: DetailProps) {
+  const { nail, startImage, loadingAlbum, isWished, onClose, onWish, onPanelChange, notice, panel: activePanel } = props;
+  const [dialogEntered, setDialogEntered] = useState(false);
+  const [shareCopied, setShareCopied] = useState(false);
+  const [selectedForDrawer, setSelectedForDrawer] = useState(startImage);
+  const closeRef = useRef(onClose);
+  const zoomedRef = useRef(false);
+  const resetZoomRef = useRef<() => void>(() => {});
+  const dialogProbe = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let active = true;
+    const timer = window.setTimeout(() => {
+      const animations = dialogProbe.current?.closest('.dialog-inner')?.getAnimations() ?? [];
+      void Promise.allSettled(animations.map(animation => animation.finished)).then(() => {
+        if (active) setDialogEntered(true);
+      });
+    }, 220);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, []);
+
+  const designs = useMemo(() => {
+    if (!props.vision || nail.images.length < 2) return [];
+    return buildClusterCandidates([nail], props.vision).filter(card => card.vision && card.vision.cid >= 0);
+  }, [nail, props.vision]);
+
+  return <><Dialog title={nail.title}
+    onClose={() => closeRef.current()}
+    canDismiss={() => {
+      if (zoomedRef.current) {
+        resetZoomRef.current();
+        return false;
+      }
+      return true;
+    }}
+    onEdgeBack={() => closeRef.current()}
+    top={<>
+      <div className="status-bar-veil detail-status-bar-veil" aria-hidden="true" />
+      <div className="detail-dismiss"><CloseButton onClose={() => closeRef.current()} /></div>
+      {shareCopied && <div className="toast-region detail-share-toast" role="status"><div className="toast">已复制款式链接</div></div>}
+      {!activePanel && notice}
+    </>}
+    onEnterEnd={() => setDialogEntered(true)} className={`detail-dialog${dialogEntered ? '' : ' detail-opening'}`}>
+    <div ref={dialogProbe} style={{ display: 'none' }} aria-hidden="true" />
+    <DetailBody key={nail.id} {...props} designs={designs} hydrated={dialogEntered}
+      onShareCopiedChange={setShareCopied}
+      onCurrentImageChange={setSelectedForDrawer}
+      onRegisterControls={(closeAction, isZoomed, resetZoom) => {
+        closeRef.current = closeAction;
+        zoomedRef.current = isZoomed;
+        resetZoomRef.current = resetZoom;
+      }} />
+  </Dialog>
+    {activePanel && <ToolBoundary key={activePanel} onClose={() => onPanelChange()}>
+      <Suspense fallback={<ToolLoading onClose={() => onPanelChange()} />}>
+        {activePanel === 'designs' && <DesignDrawer nail={nail} cards={designs} current={selectedForDrawer} loading={loadingAlbum}
+          onClose={() => onPanelChange()} onChoose={photo => {
+            onPanelChange(undefined, photo);
+          }} isWished={isWished} onWish={onWish} notice={notice} />}
+      </Suspense>
+    </ToolBoundary>}
+  </>;
+}
+
+function DetailBody({ nail, startImage, vision, libraryItems, loadingAlbum, onRetryAlbum, loadingNote, onRetryNote,
+  isWished, isPhotoWished, onClose, onWish, onWishPhoto, onSelectSimilar, onPlay, onTag, onImageChange,
+  panel: activePanel, onPanelChange, designs, hydrated, onShareCopiedChange, onCurrentImageChange, onRegisterControls }: DetailProps & {
+  designs: ReturnType<typeof buildClusterCandidates>;
+  hydrated: boolean;
+  onShareCopiedChange: (copied: boolean) => void;
+  onCurrentImageChange: (image: NailImage) => void;
+  onRegisterControls: (closeAction: () => void, isZoomed: boolean, resetZoom: () => void) => void;
 }) {
+  const [swapping] = useState(() => hydrated);
   const [selectedId, setSelectedId] = useState(() => imageId(startImage));
   const index = Math.max(0, nail.images.findIndex(image => imageId(image) === selectedId));
   const image = nail.images[index];
-  const [hydrated, setHydrated] = useState(false);
   const [share, setShare] = useState<{ copied: boolean; url: string }>();
-  const designs = useMemo(() => {
-    if (!vision || nail.images.length < 2) return [];
-    return buildClusterCandidates([nail], vision).filter(card => card.vision && card.vision.cid >= 0);
-  }, [nail, vision]);
   const carousel = useRef<HTMLDivElement>(null);
   const currentIndex = useRef(index);
   const imageChange = useRef<{ timer: number; image: NailImage } | undefined>(undefined);
   const zoom = useDetailZoom(carousel, image);
   const isZoomed = zoom.view.scale > 1;
 
-  useLayoutEffect(() => { currentIndex.current = index; }, [index]);
-
-  useEffect(() => {
-    let active = true;
-    const timer = window.setTimeout(() => {
-      const animations = carousel.current?.closest('.dialog-inner')?.getAnimations() ?? [];
-      void Promise.allSettled(animations.map(animation => animation.finished)).then(() => {
-        if (active) setHydrated(true);
-      });
-    }, 220);
-    return () => { active = false; window.clearTimeout(timer); };
-  }, []);
+  useLayoutEffect(() => { currentIndex.current = index; onCurrentImageChange(image); }, [index, image, onCurrentImageChange]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -91,10 +170,11 @@ export function Detail({ nail, startImage, vision, libraryItems, loadingAlbum, o
   useEffect(() => () => window.clearTimeout(imageChange.current?.timer), []);
 
   useEffect(() => {
+    onShareCopiedChange(Boolean(share?.copied));
     if (!share?.copied) return;
     const timer = window.setTimeout(() => setShare(undefined), 2500);
     return () => window.clearTimeout(timer);
-  }, [share]);
+  }, [onShareCopiedChange, share]);
 
   function flushImageChange() {
     const pending = imageChange.current;
@@ -103,6 +183,15 @@ export function Detail({ nail, startImage, vision, libraryItems, loadingAlbum, o
     imageChange.current = undefined;
     onImageChange(pending.image);
   }
+
+  function close() {
+    flushImageChange();
+    onClose();
+  }
+
+  useLayoutEffect(() => {
+    onRegisterControls(close, isZoomed, zoom.reset);
+  });
 
   function select(next: number) {
     if (next === currentIndex.current) return;
@@ -113,11 +202,6 @@ export function Detail({ nail, startImage, vision, libraryItems, loadingAlbum, o
     zoom.reset();
     window.clearTimeout(imageChange.current?.timer);
     imageChange.current = { timer: window.setTimeout(flushImageChange, 180), image };
-  }
-
-  function close() {
-    flushImageChange();
-    onClose();
   }
 
   function choose(next: number, instant = false) {
@@ -135,13 +219,18 @@ export function Detail({ nail, startImage, vision, libraryItems, loadingAlbum, o
     onPanelChange(next);
   }
 
-  function showDesign(photo: NailImage) {
-    const target = nail.images.indexOf(photo);
-    if (target < 0) return;
-    choose(target, true);
-    carousel.current?.closest('.dialog-inner')?.scrollTo({ top: 0 });
-    onPanelChange(undefined, photo);
-  }
+  const startId = imageId(startImage);
+  const prevStartId = useRef(startId);
+  useEffect(() => {
+    if (prevStartId.current === startId) return;
+    prevStartId.current = startId;
+    if (startId === selectedId) return;
+    const target = nail.images.findIndex(item => imageId(item) === startId);
+    if (target >= 0) {
+      choose(target, true);
+      carousel.current?.closest('.dialog-inner')?.scrollTo({ top: 0 });
+    }
+  }, [startId, selectedId, nail.images]);
 
   useLayoutEffect(() => {
     const track = carousel.current;
@@ -233,132 +322,117 @@ export function Detail({ nail, startImage, vision, libraryItems, loadingAlbum, o
     if (!anchor) return [];
     return similarClusters(anchor, allCandidates, 6);
   }, [hydrated, image, libraryItems, nail, onSelectSimilar, vision]);
-  const ZoomIcon = isZoomed ? Minimize2 : Maximize2;
   const { x, y, scale, origin } = zoom.view;
   const imageTransform = origin ? `scale(${scale})` : `translate3d(${x}px, ${y}px, 0) scale(${scale})`;
-  return <><Dialog title={nail.title} onClose={() => isZoomed ? zoom.reset() : close()} onEdgeBack={close}
-    top={<>
-      <div className="status-bar-veil detail-status-bar-veil" aria-hidden="true" />
-      <div className="detail-dismiss"><CloseButton onClose={close} /></div>
-      {share?.copied && <div className="toast-region detail-share-toast" role="status"><div className="toast">已复制款式链接</div></div>}
-      {!activePanel && notice}
-    </>}
-    onEnterEnd={() => setHydrated(true)} className={`detail-dialog${hydrated ? '' : ' detail-opening'}`}>
-    <article>
-      <div className="detail-media">
-        <div className="detail-frame">
-          <div className="detail-carousel" ref={carousel} data-zoomed={isZoomed} aria-label="美甲图片"
-            onDragStart={event => event.preventDefault()}
-            onScroll={event => {
-              const { scrollLeft, clientWidth } = event.currentTarget;
-              if (!clientWidth) return;
-              select(Math.max(0, Math.min(nail.images.length - 1, Math.round(scrollLeft / clientWidth))));
-            }}>
-            {nail.images.map((photo, step) => {
-              const selected = step === index;
-              const showPhoto = selected || (hydrated && Math.abs(step - index) === 1);
-              const previewUrl = feedPhotoAsset(photo);
-              const fullUrl = photoAsset(photo);
-              return <button type="button" className="zoom-frame" key={photo.src} tabIndex={selected ? 0 : -1}
-                aria-hidden={!selected} data-zoomed={selected && isZoomed}
-                aria-label={`${selected && isZoomed ? '退出放大' : '放大美甲图片'}，第 ${step + 1} 张`}
-                onPointerDown={selected ? zoom.mouseDown : undefined} onPointerMove={selected ? zoom.mouseMove : undefined}
-                onClick={selected ? zoom.frameClick : undefined}>
-                <div className="zoom-image" data-tracking={selected && zoom.tracking}
-                  style={selected ? { transform: imageTransform, transformOrigin: origin } : undefined}>
-                  {showPhoto && <Photo image={photo} alt={`${nail.title}，第 ${step + 1} 张`} eager
-                    underlay={previewUrl !== fullUrl ? previewUrl : undefined} priority={selected ? 'high' : 'low'} />}
-                </div>
-              </button>;
-            })}
-          </div>
-          <button type="button" className="icon-button zoom-indicator" aria-pressed={isZoomed}
-            aria-label={isZoomed ? '缩小图片' : '放大图片'} onClick={() => zoom.toggle()}><ZoomIcon size={18} /></button>
-          {nail.images.length > 1 && !isZoomed && <>
-            <Arrow direction="left" onClick={() => choose(index - 1)} disabled={index === 0} />
-            <Arrow direction="right" onClick={() => choose(index + 1)} disabled={index === nail.images.length - 1} />
-          </>}
+  return <article className={`detail-article${swapping ? ' is-swapping' : ''}`}>
+    <div className="detail-media">
+      <div className="detail-frame">
+        <div className="detail-carousel" ref={carousel} data-zoomed={isZoomed} aria-label="美甲图片"
+          onDragStart={event => event.preventDefault()}
+          onScroll={event => {
+            const { scrollLeft, clientWidth } = event.currentTarget;
+            if (!clientWidth) return;
+            select(Math.max(0, Math.min(nail.images.length - 1, Math.round(scrollLeft / clientWidth))));
+          }}>
+          {nail.images.map((photo, step) => {
+            const selected = step === index;
+            const showPhoto = selected || (hydrated && Math.abs(step - index) === 1);
+            const previewUrl = feedPhotoAsset(photo);
+            const fullUrl = photoAsset(photo);
+            return <button type="button" className="zoom-frame" key={photo.src} tabIndex={selected ? 0 : -1}
+              aria-hidden={!selected} data-zoomed={selected && isZoomed}
+              aria-label={`${selected && isZoomed ? '退出放大' : '放大美甲图片'}，第 ${step + 1} 张`}
+              onPointerDown={selected ? zoom.mouseDown : undefined} onPointerMove={selected ? zoom.mouseMove : undefined}
+              onClick={selected ? zoom.frameClick : undefined}>
+              <div className="zoom-image" data-tracking={selected && zoom.tracking}
+                style={selected ? { transform: imageTransform, transformOrigin: origin } : undefined}>
+                {showPhoto && <Photo image={photo} alt={`${nail.title}，第 ${step + 1} 张`} eager
+                  underlay={previewUrl !== fullUrl ? previewUrl : undefined} priority={selected ? 'high' : 'low'} />}
+              </div>
+            </button>;
+          })}
         </div>
-        {loadingAlbum
-          ? <div className="detail-album-status" role="status">
-              {onRetryAlbum ? <>图集加载失败 <button type="button" className="text-button" onClick={onRetryAlbum}>重试</button></>
-                : '正在加载完整图集…'}
-            </div>
-          : <Thumbnails images={nail.images} index={index} hydrated={hydrated} onChoose={choose} />}
-        <div className="detail-image-tools">
-          <span className="mono muted" aria-live="polite">{index + 1} / {nail.images.length}</span>
-          <WishButton wished={isWished(image)} className="button primary" label onClick={() => onWish(image)} />
-          <button type="button" className="text-button detail-share-button" onClick={() => void shareStyle()}>
-            <Share2 size={16} aria-hidden="true" />分享款式
-          </button>
-          {share && !share.copied && <label className="detail-share-link">复制款式链接
-            <input type="url" readOnly value={share.url} onFocus={event => event.currentTarget.select()} />
-          </label>}
-        </div>
+        <button type="button" className="icon-button zoom-indicator" aria-pressed={isZoomed}
+          aria-label={isZoomed ? '缩小图片' : '放大图片'} onClick={() => zoom.toggle()}>
+          <IconSwap second={isZoomed} firstIcon={<Maximize2 size={18} />} secondIcon={<Minimize2 size={18} />} />
+        </button>
+        {nail.images.length > 1 && !isZoomed && <>
+          <Arrow direction="left" onClick={() => choose(index - 1)} disabled={index === 0} />
+          <Arrow direction="right" onClick={() => choose(index + 1)} disabled={index === nail.images.length - 1} />
+        </>}
       </div>
-      <footer className="detail-footer">
-        <h2>{nail.title}</h2>
-        {designs.length > 1 && <div className="detail-feature-actions" aria-label="款式工具">
-          <button type="button" className="button" onClick={() => openPanel('designs')}>
-            <Grid2X2 size={16} aria-hidden="true" />平铺本帖全部 {designs.length} 款不同设计
-          </button>
-        </div>}
-        <div className="detail-follow-ups">
-          {onPlay && <button type="button" className="button" onClick={() => onPlay(image)}><Play size={16} />找相似风格继续刷</button>}
-          <SourceLink href={nail.sourceUrl} />
-        </div>
-        {tags.size > 0 && <ul className="detail-tags" aria-label="款式标签">{Array.from(tags.values(), tag => <li key={tag.label}>
-          {onTag ? <button type="button" className="pill" onClick={() => { flushImageChange(); onTag(tag); }}>{tag.label}</button> : tag.label}
-        </li>)}</ul>}
-        {(labels?.caption || colorDescription || palette.length > 0) && <div className="detail-palette">
-          {labels?.caption && <p className="detail-visual-caption"><Sparkles size={14} aria-hidden="true" /><span>{labels.caption}</span></p>}
-          {colorDescription && <p className="detail-color-description">{colorDescription}</p>}
-          {palette.length > 0 && <Palette colors={palette} interactive />}
-        </div>}
-        {onRetryNote ? <div className="detail-note detail-album-status" role="status">正文加载失败
-          <button type="button" className="text-button" onClick={onRetryNote}>重试</button>
-        </div> : loadingNote && <p className="detail-note detail-album-status" role="status">正在加载正文…</p>}
-        {note && <NotePreview text={note} />}
-        {similar.length > 0 && <section className="detail-similar" aria-label="相似灵感推荐">
-          <div className="detail-similar-head">
-            <h3>相似灵感推荐</h3>
-            {onPlay && <button type="button" className="text-button" onClick={() => onPlay(image)}>在随心选连刷</button>}
+      {loadingAlbum
+        ? <div className="detail-album-status" role="status">
+            {onRetryAlbum ? <>图集加载失败 <button type="button" className="text-button" onClick={onRetryAlbum}>重试</button></>
+              : '正在加载完整图集…'}
           </div>
-          <ul className="detail-similar-grid">
-            {similar.map(card => {
-              const cardLabels = readPhotoVision(card.image, vision);
-              const badge = cardLabels?.usable
-                ? [cardLabels.colors[0], cardLabels.luster[0] || cardLabels.craft[0]].filter(Boolean).join(' · ')
-                : card.nail.taxonomy.styles[0];
-              return <li key={card.clusterKey} className="detail-similar-card">
-                <div className="detail-similar-visual">
-                  <Photo image={card.image} preferPreview alt={card.nail.title} priority="low" />
-                  {onWishPhoto && isPhotoWished && <WishButton className="card-heart"
-                    wished={isPhotoWished(card.nail, card.image)} target={card.nail.title}
-                    onClick={() => onWishPhoto(card.nail, card.image)} />}
-                </div>
-                <div className="detail-similar-caption">
-                  <button type="button" className="detail-similar-open" aria-label={`查看相似款式 · ${card.nail.title}`}
-                    onClick={() => {
-                      carousel.current?.closest('.dialog-inner')?.scrollTo({ top: 0 });
-                      onSelectSimilar?.(card.nail, card.image);
-                    }}>
-                    {card.nail.title}
-                  </button>
-                  {badge && <span className="detail-similar-badge">{badge}</span>}
-                </div>
-              </li>;
-            })}
-          </ul>
-        </section>}
-      </footer>
-    </article>
-  </Dialog>
-    {activePanel && <ToolBoundary key={activePanel} onClose={() => onPanelChange()}>
-      <Suspense fallback={<ToolLoading onClose={() => onPanelChange()} />}>
-        {activePanel === 'designs' && <DesignDrawer nail={nail} cards={designs} current={image} loading={loadingAlbum}
-          onClose={() => onPanelChange()} onChoose={showDesign} isWished={isWished} onWish={onWish} notice={notice} />}
-      </Suspense>
-    </ToolBoundary>}
-  </>;
+        : <Thumbnails images={nail.images} index={index} hydrated={hydrated} onChoose={choose} />}
+      <div className="detail-image-tools">
+        <span className="mono muted" aria-live="polite">{index + 1} / {nail.images.length}</span>
+        <WishButton wished={isWished(image)} className="button primary" label onClick={() => onWish(image)} />
+        <button type="button" className="text-button detail-share-button" onClick={() => void shareStyle()}>
+          <Share2 size={16} aria-hidden="true" />分享款式
+        </button>
+        {share && !share.copied && <label className="detail-share-link">复制款式链接
+          <input type="url" readOnly value={share.url} onFocus={event => event.currentTarget.select()} />
+        </label>}
+      </div>
+    </div>
+    <footer className="detail-footer">
+      <h2>{nail.title}</h2>
+      {designs.length > 1 && <div className="detail-feature-actions" aria-label="款式工具">
+        <button type="button" className="button" onClick={() => openPanel('designs')}>
+          <Grid2X2 size={16} aria-hidden="true" />平铺本帖全部 {designs.length} 款不同设计
+        </button>
+      </div>}
+      <div className="detail-follow-ups">
+        {onPlay && <button type="button" className="button" onClick={() => onPlay(image)}><Play size={16} />找相似风格继续刷</button>}
+        <SourceLink href={nail.sourceUrl} />
+      </div>
+      {tags.size > 0 && <ul className="detail-tags" aria-label="款式标签">{Array.from(tags.values(), tag => <li key={tag.label}>
+        {onTag ? <button type="button" className="pill" onClick={() => { flushImageChange(); onTag(tag); }}>{tag.label}</button> : tag.label}
+      </li>)}</ul>}
+      {(labels?.caption || colorDescription || palette.length > 0) && <div className="detail-palette">
+        {labels?.caption && <p className="detail-visual-caption"><Sparkles size={14} aria-hidden="true" /><span>{labels.caption}</span></p>}
+        {colorDescription && <p className="detail-color-description">{colorDescription}</p>}
+        {palette.length > 0 && <Palette colors={palette} interactive />}
+      </div>}
+      {onRetryNote ? <div className="detail-note detail-album-status" role="status">正文加载失败
+        <button type="button" className="text-button" onClick={onRetryNote}>重试</button>
+      </div> : loadingNote && <p className="detail-note detail-album-status" role="status">正在加载正文…</p>}
+      {note && <NotePreview text={note} />}
+      {similar.length > 0 && <section className="detail-similar" aria-label="相似灵感推荐">
+        <div className="detail-similar-head">
+          <h3>相似灵感推荐</h3>
+          {onPlay && <button type="button" className="text-button" onClick={() => onPlay(image)}>在随心选连刷</button>}
+        </div>
+        <ul className="detail-similar-grid">
+          {similar.map(card => {
+            const cardLabels = readPhotoVision(card.image, vision);
+            const badge = cardLabels?.usable
+              ? [cardLabels.colors[0], cardLabels.luster[0] || cardLabels.craft[0]].filter(Boolean).join(' · ')
+              : card.nail.taxonomy.styles[0];
+            return <li key={card.clusterKey} className="detail-similar-card">
+              <div className="detail-similar-visual">
+                <Photo image={card.image} preferPreview alt={card.nail.title} priority="low" />
+                {onWishPhoto && isPhotoWished && <WishButton className="card-heart"
+                  wished={isPhotoWished(card.nail, card.image)} target={card.nail.title}
+                  onClick={() => onWishPhoto(card.nail, card.image)} />}
+              </div>
+              <div className="detail-similar-caption">
+                <button type="button" className="detail-similar-open" aria-label={`查看相似款式 · ${card.nail.title}`}
+                  onClick={() => {
+                    carousel.current?.closest('.dialog-inner')?.scrollTo({ top: 0 });
+                    onSelectSimilar?.(card.nail, card.image);
+                  }}>
+                  {card.nail.title}
+                </button>
+                {badge && <span className="detail-similar-badge">{badge}</span>}
+              </div>
+            </li>;
+          })}
+        </ul>
+      </section>}
+    </footer>
+  </article>;
 }

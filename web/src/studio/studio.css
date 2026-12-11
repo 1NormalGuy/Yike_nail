@@ -207,3 +207,37 @@
   .library-card .library-actions { gap: 0; padding-inline: 2px; }
 }
 @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
+
+.studio-stage { animation: studio-stage-in 170ms var(--ease-spring); }
+@keyframes studio-stage-in { from { opacity: 0; transform: translate3d(0, 5px, 0); } to { opacity: 1; transform: none; } }
+.studio-nav a, .studio-preview-link {
+  transition: background-color var(--dur-micro) var(--ease-micro), color var(--dur-micro) var(--ease-micro), transform var(--dur-press) var(--ease-micro);
+}
+.studio-nav a:active:not(.brand), .studio-preview-link:active { transform: scale(.98); }
+.crawl-stats strong { font-variant-numeric: tabular-nums; }
+.library-refinements-shell {
+  display: grid; grid-template-rows: 0fr; opacity: 0;
+  transition: grid-template-rows 200ms var(--ease-spring), opacity 150ms var(--ease-spring);
+}
+.library-refinements-shell[data-open="true"] { grid-template-rows: 1fr; opacity: 1; }
+.library-refinements-clip { min-height: 0; overflow: clip; }
+.task-icon {
+  transition: background-color var(--dur-micro) var(--ease-micro), color var(--dur-micro) var(--ease-micro), transform var(--dur-enter) var(--ease-out-back);
+}
+.task-icon.done, .task-icon.error { animation: studio-badge-in 180ms var(--ease-out-back); }
+@keyframes studio-badge-in { from { opacity: 0; transform: scale(.65); } to { opacity: 1; transform: none; } }
+.alert { animation: disclosure-in 170ms var(--ease-spring); }
+.alert.danger { animation: alert-shake 240ms var(--ease-spring); }
+@keyframes alert-shake {
+  0%, 100% { transform: none; }
+  25% { transform: translate3d(-4px, 0, 0); }
+  60% { transform: translate3d(3px, 0, 0); }
+}
+.editor-restored-note { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.editor-restored-note .text-button { min-height: 32px; font-size: 12px; }
+.capacity progress::-webkit-progress-value { transition: width var(--dur-spatial) var(--ease-spring); }
+@media (prefers-reduced-motion: reduce) {
+  .studio-stage, .task-icon.done, .task-icon.error, .alert, .alert.danger { animation: none; }
+  .studio-nav a, .studio-preview-link, .library-refinements-shell, .task-icon, .capacity progress::-webkit-progress-value { transition: none; }
+  .studio-nav a:active:not(.brand), .studio-preview-link:active { transform: none; }
+}

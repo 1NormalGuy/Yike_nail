@@ -1,30 +1,47 @@
-.feed-aura { position: absolute; inset: 0; z-index: -1; pointer-events: none; }
+.feed-aura { position: absolute; inset: 0; z-index: -1; pointer-events: none; --aura-mix: 91%; }
 .feed-aura::before, .feed-aura::after {
   content: ''; position: absolute; inset: 0;
   background-image: radial-gradient(ellipse at 50% 70%, transparent 25%, var(--bg-canvas) 89%);
 }
 .feed-aura::before {
-  background-color: color-mix(in oklab, var(--bg-canvas) 91%, var(--aura-base, #ead7ca));
+  background-color: color-mix(in oklab, var(--bg-canvas) var(--aura-mix), var(--aura-base, #ead7ca));
 }
 .feed-aura::after {
-  background-color: color-mix(in oklab, var(--bg-canvas) 91%, var(--aura-top, #ead7ca));
+  background-color: color-mix(in oklab, var(--bg-canvas) var(--aura-mix), var(--aura-top, #ead7ca));
   opacity: 0;
 }
 .feed-aura[data-layer="top"]::after { opacity: 1; }
+@media (prefers-color-scheme: dark) {
+  .feed-aura { --aura-mix: 84%; }
+}
 @media (prefers-reduced-motion: no-preference) {
-  .feed-aura::after { transition: opacity 420ms ease-out; will-change: opacity; }
+  .feed-aura::after { transition: opacity var(--dur-ambient) ease-out; will-change: opacity; }
 }
 
 .feed-header-actions { display: flex; justify-content: flex-end; gap: 3px; min-width: 0; }
 .feed-scene { flex: 0 0 auto; }
 .feed-scene .feed-scene-trigger { gap: 5px; width: auto; padding-inline: 8px; color: var(--ink-secondary); }
 .feed-scene .feed-scene-trigger[data-active] { background: var(--accent-rose-soft); color: var(--accent-rose-ink); }
-.feed-scene-name { font-size: 11px; }
+.feed-scene-name { font-size: 11px; animation: disclosure-in 160ms var(--ease-spring); }
 .feed-scenes {
   position: fixed; inset: calc(env(safe-area-inset-top) + 62px) max(var(--browse-inset), env(safe-area-inset-right)) auto auto;
   z-index: 2; width: min(304px, calc(100vw - 32px)); padding: 12px;
-  border: 1px solid rgb(173 75 84 / 16%); border-radius: var(--radius-md);
-  background: rgb(255 253 251 / 96%); backdrop-filter: blur(18px); box-shadow: var(--shadow-raised);
+  border: 1px solid var(--toast-border); border-radius: var(--radius-md);
+  background: var(--bg-popover-glass); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); box-shadow: var(--shadow-raised);
+  transform-origin: top right;
+  animation: popover-in 180ms var(--ease-spring);
+}
+.feed-scenes[data-closing="true"] {
+  animation: popover-out 130ms var(--ease-exit) forwards;
+  pointer-events: none;
+}
+@keyframes popover-in {
+  from { opacity: 0; transform: translate3d(0, -6px, 0) scale(.95); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes popover-out {
+  from { opacity: 1; transform: none; }
+  to { opacity: 0; transform: translate3d(0, -4px, 0) scale(.96); }
 }
 .feed-scenes > p { margin: 0 4px 7px; color: var(--ink-secondary); font-size: 12px; }
 .feed-scene-options { display: flex; flex-wrap: wrap; gap: 5px; }
@@ -49,7 +66,8 @@
 
 @media (prefers-reduced-motion: reduce) {
   .feed-home .swipe-edge-message { transition: none; }
-  .swipe-opinions .icon-button:active:not(:disabled) { scale: none; }
+  .feed-scenes, .feed-scenes[data-closing="true"], .feed-scene-name { animation: none; }
+  .swipe-opinions .icon-button:active:not(:disabled) { transform: none; }
 }
 .swipe-photo-buffer {
   position: absolute;
@@ -62,7 +80,7 @@
   .feed-home .swipe-stack[data-sliding] .swipe-card { transition-duration: 180ms; }
 }
 @media (pointer: coarse) and (prefers-reduced-motion: no-preference) {
-  .feed-home .swipe-stack[data-sliding="advance"] .swipe-card { transition-duration: 120ms; }
+  .feed-home .swipe-stack[data-sliding="advance"] .swipe-card { transition-duration: 160ms; }
 }
 
 .swipe-tags .swipe-reason-pill {
@@ -80,5 +98,7 @@
   align-self: center;
   color: var(--ink-secondary);
 }
-.swipe-opinions .swipe-back:hover:not(:disabled) { background: #eaded4; color: var(--ink-primary); }
+@media (hover: hover) {
+  .swipe-opinions .swipe-back:hover:not(:disabled) { background: var(--bg-almond-hover); color: var(--ink-primary); }
+}
 @media (hover: hover) and (pointer: fine) { .swipe-opinions .swipe-back { display: inline-flex; } }

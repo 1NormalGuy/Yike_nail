@@ -12,7 +12,7 @@ import {
   readSwipeQueue, reconcileSwipeQueue, SWIPE_ENTRY_KEY, SWIPE_QUEUE_KEY, tasteFromFeedback,
   type CardRating, type SwipeFeedback, type SwipeQueue,
 } from './swipe';
-import { BrowseHeader, CloseButton, Dialog, Swatch, ToolBoundary, ToolLoading } from './ui';
+import { BrowseHeader, CloseButton, Dialog, IconSwap, Swatch, ToolBoundary, ToolLoading } from './ui';
 import './feed.css';
 
 const FeedRecipe = lazy(() => import('./FeedRecipe'));
@@ -20,7 +20,7 @@ const FeedRecipe = lazy(() => import('./FeedRecipe'));
 const HINT_KEY = 'yike-swipe-queue-hint-seen';
 const HINT_PROGRESS_KEY = 'yike-swipe-hint-progress';
 const ANIMATION_FALLBACK_MS = 250;
-const TOUCH_ANIMATION_FALLBACK_MS = 155;
+const TOUCH_ANIMATION_FALLBACK_MS = 210;
 const SWIPE_WAIT_MS = 1600;
 const CARD_GAP = 6;
 const TAP_SLOP = 12;
@@ -63,10 +63,11 @@ interface Gesture {
 interface CrossAxis { cross: number; pivot: Gesture['pivot'] }
 
 interface DragPreview { card?: ClusterCard; offset: Direction }
+type StampOverlay = { action: RatedAction; cancel: boolean; opacity: number };
 
 type CardAnimation =
-  | { phase: 'advance'; axis: Axis; direction: Direction; queue: SwipeQueue; touch?: CrossAxis }
-  | { phase: 'return'; axis: Axis; touch?: CrossAxis; preview: DragPreview };
+  | { phase: 'advance'; axis: Axis; direction: Direction; queue: SwipeQueue; touch?: CrossAxis; stamp?: StampOverlay }
+  | { phase: 'return'; axis: Axis; touch?: CrossAxis; preview: DragPreview; stamp?: StampOverlay };
 
 type CardMotion = CardAnimation | { phase: 'drag'; axis: Axis; delta: number; touch: CrossAxis; preview: DragPreview };
 
@@ -81,6 +82,11 @@ interface WheelGesture {
 }
 
 const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
+
+function rubberBandEdge(distance: number, max = 56, coeff = 0.32) {
+  const abs = Math.abs(distance);
+  return Math.sign(distance) * (max * (1 - 1 / ((abs * coeff) / max + 1)));
+}
 
 function dominantAxis(dx: number, dy: number): Axis | undefined {
   const x = Math.abs(dx), y = Math.abs(dy);
@@ -106,10 +112,12 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
   const vocab = vision?.vocab ?? VISION_VOCAB;
   const [scenario, setScenario] = useState<FeedScenario>();
   const [scenarioOpen, setScenarioOpen] = useState(false);
+  const [scenarioClosing, setScenarioClosing] = useState(false);
   const [scenarioRatings, setScenarioRatings] = useState<Record<string, RatedAction>>({});
   const regularBrowse = useRef<{ queue: SwipeQueue; previews: string[] }>(undefined);
   const scenarioControl = useRef<HTMLDivElement>(null);
   const scenarioTrigger = useRef<HTMLButtonElement>(null);
+  const scenarioCloseTimer = useRef<number | undefined>(undefined);
   const scopedCandidates = useMemo(() => scenario ? scenarioCandidates(candidates, scenario, vocab) : candidates,
     [candidates, scenario, vocab]);
   const [queue, setQueue] = useState(() => {
@@ -314,14 +322,36 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
   useEffect(() => () => {
     window.clearTimeout(animationTimer.current);
     window.clearTimeout(edgeTimer.current);
+    window.clearTimeout(scenarioCloseTimer.current);
     flight.current?.cancel();
     bounce.current?.cancel();
   }, []);
 
+  function toggleScenarioMenu(next?: boolean) {
+    const open = next ?? (!scenarioOpen || scenarioClosing);
+    window.clearTimeout(scenarioCloseTimer.current);
+    if (open) {
+      setScenarioClosing(false);
+      setScenarioOpen(true);
+      return;
+    }
+    if (!scenarioOpen) return;
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      setScenarioOpen(false);
+      setScenarioClosing(false);
+      return;
+    }
+    setScenarioClosing(true);
+    scenarioCloseTimer.current = window.setTimeout(() => {
+      setScenarioOpen(false);
+      setScenarioClosing(false);
+    }, 135);
+  }
+
   useEffect(() => {
     if (!scenarioOpen) return;
     const dismiss = (event: Event) => {
-      if (!scenarioControl.current?.contains(event.target as Node)) setScenarioOpen(false);
+      if (!scenarioControl.current?.contains(event.target as Node)) toggleScenarioMenu(false);
     };
     document.addEventListener('pointerdown', dismiss);
     return () => document.removeEventListener('pointerdown', dismiss);
@@ -337,7 +367,9 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
       return;
     }
     regularBrowse.current ??= { queue, previews: previewKeys };
+    window.clearTimeout(scenarioCloseTimer.current);
     setScenario(next);
+    setScenarioClosing(false);
     setScenarioOpen(false);
     setScenarioRatings({});
     setPreviewKeys([]);
@@ -351,7 +383,9 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
     const regular = regularBrowse.current;
     if (!regular) return;
     regularBrowse.current = undefined;
+    window.clearTimeout(scenarioCloseTimer.current);
     setScenario(undefined);
+    setScenarioClosing(false);
     setScenarioOpen(false);
     setScenarioRatings({});
     setEdgeMessage('');
@@ -421,8 +455,21 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
     animationTimer.current = window.setTimeout(() => finishAnimation(next), timeout);
   }
 
+  function dragStampFor(axis: Axis, delta: number, targetOpacity?: number): StampOverlay | undefined {
+    if (axis !== 'x' || Math.abs(delta) <= 20) return undefined;
+    const action: RatedAction = delta > 0 ? 'like' : 'dislike';
+    return {
+      action,
+      cancel: action === currentRating,
+      opacity: targetOpacity ?? clamp((Math.abs(delta) - 20) / 65, 0, 1),
+    };
+  }
+
   function returnCard() {
-    if (drag) animate({ phase: 'return', axis: drag.axis, touch: drag.touch, preview: drag.preview });
+    if (drag) animate({
+      phase: 'return', axis: drag.axis, touch: drag.touch, preview: drag.preview,
+      stamp: dragStampFor(drag.axis, drag.delta, 0),
+    });
   }
 
   function advance(neighbor: ClusterCard, offset: Direction, rating?: SwipeRating) {
@@ -438,7 +485,8 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
     };
     setAnnouncement(rating ? `${rating.message}。${neighbor.nail.title}` : neighbor.nail.title);
     remember(next);
-    animate({ phase: 'advance', axis: rating ? 'x' : 'y', direction: rating?.direction ?? offset, queue: next, touch: drag?.touch });
+    const stamp = rating && drag?.axis === 'x' ? dragStampFor('x', drag.delta, 1) : undefined;
+    animate({ phase: 'advance', axis: rating ? 'x' : 'y', direction: rating?.direction ?? offset, queue: next, touch: drag?.touch, stamp });
   }
 
   function readyNeighbor(offset: Direction, preferred?: ClusterCard) {
@@ -649,7 +697,7 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
     const key = event.key.toLowerCase();
     if (scenarioOpen) {
       if (key === 'escape') {
-        setScenarioOpen(false);
+        toggleScenarioMenu(false);
         scenarioTrigger.current?.focus();
       }
       return;
@@ -675,20 +723,59 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
   }, []);
 
   function begin(event: PointerEvent<HTMLElement>) {
+    const interruptingReturn = animating.current && animation?.phase === 'return' ? animation : undefined;
     const afterSlide = animation?.phase === 'advance' && animation.axis === 'y' && event.pointerType === 'touch'
       ? animation.queue.keys[animation.queue.currentIndex] : undefined;
-    if (!current || event.button !== 0 || !event.isPrimary || (animating.current && !afterSlide) || pending) return;
+    if (!current || event.button !== 0 || !event.isPrimary || (animating.current && !afterSlide && !interruptingReturn) || pending) return;
     suppressClick.current = false;
     if (event.clientX < SWIPE_EDGE || event.clientX > window.innerWidth - SWIPE_EDGE) return;
     const card = event.currentTarget.querySelector('.swipe-card[data-position="0"]');
     const pivot = card?.getBoundingClientRect() ?? event.currentTarget.getBoundingClientRect();
     const bounds = card?.querySelector('.swipe-picture')?.getBoundingClientRect() ?? pivot;
+    const computedPivot = {
+      x: clamp((event.clientX - pivot.left) / pivot.width, 0, 1),
+      y: clamp((event.clientY - pivot.top) / pivot.height, 0, 1),
+    };
+    if (interruptingReturn) {
+      window.clearTimeout(animationTimer.current);
+      animating.current = false;
+      bounce.current?.cancel();
+      const matrix = card ? new DOMMatrixReadOnly(getComputedStyle(card).transform) : undefined;
+      const liveX = matrix?.m41 ?? 0;
+      const liveY = matrix?.m42 ?? 0;
+      const liveDelta = interruptingReturn.axis === 'x' ? liveX : liveY;
+      const locked = Math.abs(liveDelta) >= TAP_SLOP;
+      const touchPivot = interruptingReturn.touch?.pivot ?? computedPivot;
+      gesture.current = {
+        pointer: event.pointerId,
+        x: event.clientX - (interruptingReturn.axis === 'x' ? liveDelta : 0),
+        y: event.clientY - (interruptingReturn.axis === 'y' ? liveDelta : 0),
+        time: performance.now(),
+        horizontalThreshold: Math.min(96, 0.24 * bounds.width),
+        verticalThreshold: Math.min(84, 0.16 * bounds.height),
+        moved: locked,
+        pivot: touchPivot,
+        axis: locked ? interruptingReturn.axis : undefined,
+        preview: locked ? interruptingReturn.preview.card : undefined,
+        previewOffset: locked ? interruptingReturn.preview.offset : undefined,
+      };
+      if (locked) {
+        event.currentTarget.setPointerCapture(event.pointerId);
+        setMotion({
+          phase: 'drag', axis: interruptingReturn.axis, delta: liveDelta,
+          touch: { cross: interruptingReturn.axis === 'x' ? clamp(liveY, -42, 42) : 0, pivot: touchPivot },
+          preview: interruptingReturn.preview,
+        });
+      } else {
+        setMotion(undefined);
+      }
+      return;
+    }
     gesture.current = {
       pointer: event.pointerId, x: event.clientX, y: event.clientY, time: performance.now(),
       horizontalThreshold: Math.min(96, 0.24 * bounds.width),
       verticalThreshold: Math.min(84, 0.16 * bounds.height), moved: false,
-      pivot: { x: clamp((event.clientX - pivot.left) / pivot.width, 0, 1),
-        y: clamp((event.clientY - pivot.top) / pivot.height, 0, 1) }, afterSlide,
+      pivot: computedPivot, afterSlide,
     };
   }
 
@@ -713,7 +800,7 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
     if (cancelingDrag && Math.abs(dx) > cancelKnee) {
       delta = Math.sign(dx) * (cancelKnee + (Math.abs(dx) - cancelKnee) * 0.42);
     }
-    setMotion({ phase: 'drag', axis: active.axis, delta: atEdge ? clamp(delta * 0.22, -30, 30) : delta,
+    setMotion({ phase: 'drag', axis: active.axis, delta: atEdge ? rubberBandEdge(delta) : delta,
       touch: { cross: clamp(dy * 0.18, -42, 42), pivot: active.pivot },
       preview: { card: active.preview, offset } });
   }
@@ -800,13 +887,7 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
     return { transform: `translate3d(0,calc(${relative * 100}% + ${relative * CARD_GAP + delta}px),0)` };
   }
 
-  const swipeAction: RatedAction | undefined = drag?.axis === 'x' && Math.abs(drag.delta) > 20
-    ? drag.delta > 0 ? 'like' : 'dislike'
-    : undefined;
-  const stamp = swipeAction && drag ? {
-    action: swipeAction, cancel: swipeAction === currentRating,
-    opacity: clamp((Math.abs(drag.delta) - 20) / 65, 0, 1),
-  } : undefined;
+  const stamp = drag ? dragStampFor(drag.axis, drag.delta) : animation?.stamp;
   const steps = profile?.effectiveSteps ?? 0;
   const preferredColor = profile && steps >= 6 ? tasteRecipe(profile).topColors[0] : undefined;
   const preview = motion?.phase === 'drag' || motion?.phase === 'return' ? motion.preview : undefined;
@@ -822,15 +903,16 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
     <BrowseHeader wishCount={wishes.length} wishPulse={wishPulse} onWish={onWishGallery} onHome={onHome}>
       <div className="feed-header-actions">
         <div className="feed-scene" ref={scenarioControl}>
-          <button ref={scenarioTrigger} type="button" className="icon-button feed-scene-trigger" aria-expanded={scenarioOpen}
+          <button ref={scenarioTrigger} type="button" className="icon-button feed-scene-trigger" aria-expanded={scenarioOpen && !scenarioClosing}
             aria-label={scenario ? `场景灵感 · ${scenario.label}` : '场景灵感'} aria-controls="feed-scenes" title="场景灵感"
             data-active={Boolean(scenario) || undefined} disabled={!catalogReady || !profile || Boolean(animation)}
-            onClick={() => setScenarioOpen(open => !open)}>
-            {scenario ? <span aria-hidden="true">{scenario.emoji}</span> : <Compass size={18} aria-hidden="true" />}
+            onClick={() => toggleScenarioMenu()}>
+            <IconSwap second={Boolean(scenario)} firstIcon={<Compass size={18} />} secondIcon={<span>{scenario?.emoji ?? '✨'}</span>} />
             {scenario && <span className="feed-scene-name" aria-hidden="true">{scenario.label}</span>}
           </button>
-          {scenarioOpen && <div id="feed-scenes" className="feed-scenes" role="group" aria-label="场景灵感">
-            <p>场景评价只在本次浏览生效</p>
+          {scenarioOpen && <div id="feed-scenes" className="feed-scenes" role="group" aria-label="场景灵感"
+            data-closing={scenarioClosing || undefined} inert={scenarioClosing || undefined}>
+            <p>只挑当下场合的灵感，不打乱你的日常配方</p>
             <div className="feed-scene-options">{feedScenarios.map(option => <button type="button" key={option.id}
               className="pill" aria-pressed={scenario?.id === option.id} onClick={() => chooseScenario(option)}>
               <span aria-hidden="true">{option.emoji}</span> {option.label}
@@ -840,9 +922,9 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
         </div>
         <button type="button" className="taste-toggle" aria-label="审美配方"
           aria-description={steps < 6 ? `已评价 ${steps} / 6 张` : preferredColor}
-          disabled={!profile || Boolean(animation)} onClick={() => { setScenarioOpen(false); setRecipeOpen(true); }}>
+          disabled={!profile || Boolean(animation)} onClick={() => { toggleScenarioMenu(false); setRecipeOpen(true); }}>
           <span className="taste-chip">
-            <Sparkles size={15} aria-hidden="true" /><span>{preferredColor || '审美配方'}</span>
+            <Sparkles size={15} aria-hidden="true" /><span>{preferredColor ? `配方 · ${preferredColor}` : '审美配方'}</span>
             {steps < 6 && <small className="mono" aria-hidden="true">{steps}/6</small>}
           </span>
         </button>
@@ -897,7 +979,7 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
       </> : <div className="feed-end">
         {!items ? (error
           ? <><h2>加载失败</h2><button type="button" className="button" onClick={onRetry}>重试</button></>
-          : <p role="status">正在载入美甲</p>)
+          : <p role="status">正在铺开今日灵感…</p>)
           : <h2>暂时没有可浏览的款式</h2>}
       </div>}
     </main>

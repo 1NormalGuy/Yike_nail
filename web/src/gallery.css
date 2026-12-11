@@ -12,10 +12,20 @@
 .active-gallery-filters {
   display: flex; align-items: center; gap: 6px; margin: 0 0 10px; padding-inline: 3px;
   overflow-x: auto; overscroll-behavior-inline: contain; scrollbar-width: thin;
+  animation: filter-bar-in 170ms var(--ease-spring);
 }
 .active-gallery-filters > span { flex: 0 0 auto; color: var(--ink-secondary); font-size: 12px; }
 .active-gallery-filters .text-button { font-size: 12px; }
-.active-gallery-filters .gallery-filter-chip { flex: 0 0 auto; max-width: 22ch; min-height: 32px; font-size: 12px; }
+.active-gallery-filters .gallery-filter-chip {
+  flex: 0 0 auto; max-width: 22ch; min-height: 32px; font-size: 12px;
+  animation: chip-in 150ms var(--ease-spring);
+}
+@keyframes filter-bar-in { from { opacity: 0; transform: translate3d(0, -4px, 0); } to { opacity: 1; transform: none; } }
+@keyframes chip-in { from { opacity: 0; transform: scale(.93); } to { opacity: 1; transform: none; } }
+.stamp-flight {
+  position: fixed; top: 0; left: 0; z-index: 45;
+  width: 16px; height: 22px; opacity: 0; pointer-events: none;
+}
 .gallery-filter-chip span:not(.swatch) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .gallery-filter-chip svg { flex: 0 0 auto; }
 
@@ -93,4 +103,7 @@
   width: 17px;
   height: 17px;
   accent-color: var(--accent-rose);
+}
+@media (prefers-reduced-motion: reduce) {
+  .active-gallery-filters, .active-gallery-filters .gallery-filter-chip { animation: none; }
 }

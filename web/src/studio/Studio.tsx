@@ -279,53 +279,55 @@ export default function Studio() {
         <CircleAlert size={17} /><p>{problem}</p>
         <button type="button" className="text-button" onClick={() => void refresh()}>重试</button>
       </div>}
-      {page === 'collect' && <>
-        {login?.message && login.state !== 'success' &&
-          <p className={`alert ${login.state === 'waiting_scan' ? 'info' : 'warning'}`} role="status">{login.message}</p>}
-        <div className="collection-main">
-            <section className="studio-panel collect-panel">
-              <form onSubmit={event => void collect(event)}>
-                <label className="field" htmlFor="raw-links">
-                  <span className="field-title"><Link2 size={19} />粘贴链接或搜索结果</span>
-                  <textarea id="raw-links" maxLength={MAX_LINK_INPUT} rows={7} value={raw}
-                    placeholder="粘贴小红书分享口令、笔记链接或搜索页网址"
-                    onPaste={pasteSearchResults}
-                    onChange={event => { setRaw(event.target.value); setInputError(''); }} />
-                </label>
-                <div className="collection-submit">
-                  <p className="muted">{searchPage ? '搜索结果加载后，选中并复制结果，再粘贴到这里。' : '可一并粘贴多条链接，或从浏览器复制已加载的搜索结果。'}</p>
-                  {searchPage
-                    ? <a className="button primary" href={searchPage.href} target="_blank" rel="noreferrer"><ExternalLink size={16} />打开搜索页</a>
-                    : <button className="button primary" type="submit" disabled={submitting || !raw.trim() || !data}>
-                      {submitting ? <LoaderCircle className="spinner" size={16} /> : <Camera size={17} />}
-                      {submitting ? '识别链接中…' : '开始解析'}
-                    </button>}
-                </div>
-                {inputError && <p className="alert danger" role="alert">{inputError}</p>}
-              </form>
-            </section>
-            <CrawlPanel onChange={() => void refresh()} />
-            {tasks.length > 0 && <section className="studio-panel queue-panel" aria-label="采集进度">
-              <div className="panel-heading"><h2>采集进度</h2><span className="mono muted">{tasks.length} 条</span></div>
-              <ol>
-                {tasks.map(task => <li key={task.id}>
-                    <span className={`task-icon ${task.state}`}>{task.state === 'running' ? <LoaderCircle className="spinner" size={16} />
-                      : task.state === 'error' ? <CircleAlert size={16} /> : task.state === 'done' ? <Check size={16} /> : <Link2 size={16} />}</span>
-                    <div className="task-summary">
-                      <strong>{task.title || sourceName(task.url)}</strong>
-                      <p role="status">{task.state === 'queued' ? '等待解析'
-                        : task.state === 'error' ? task.error : task.state === 'done' ? '已入库' : task.stage || '识别链接'}</p>
-                    </div>
-                    {task.state === 'error' && <button className="text-button" type="button" onClick={() => schedule(task)}><RotateCw size={15} />重试</button>}
-                  </li>)}
-              </ol>
-            </section>}
-        </div>
-      </>}
+      <div key={page} className="studio-stage">
+        {page === 'collect' && <>
+          {login?.message && login.state !== 'success' &&
+            <p className={`alert ${login.state === 'waiting_scan' ? 'info' : 'warning'}`} role="status">{login.message}</p>}
+          <div className="collection-main">
+              <section className="studio-panel collect-panel">
+                <form onSubmit={event => void collect(event)}>
+                  <label className="field" htmlFor="raw-links">
+                    <span className="field-title"><Link2 size={19} />粘贴链接或搜索结果</span>
+                    <textarea id="raw-links" maxLength={MAX_LINK_INPUT} rows={7} value={raw}
+                      placeholder="粘贴小红书分享口令、笔记链接或搜索页网址"
+                      onPaste={pasteSearchResults}
+                      onChange={event => { setRaw(event.target.value); setInputError(''); }} />
+                  </label>
+                  <div className="collection-submit">
+                    <p className="muted">{searchPage ? '搜索结果加载后，选中并复制结果，再粘贴到这里。' : '可一并粘贴多条链接，或从浏览器复制已加载的搜索结果。'}</p>
+                    {searchPage
+                      ? <a className="button primary" href={searchPage.href} target="_blank" rel="noreferrer"><ExternalLink size={16} />打开搜索页</a>
+                      : <button className="button primary" type="submit" disabled={submitting || !raw.trim() || !data}>
+                        {submitting ? <LoaderCircle className="spinner" size={16} /> : <Camera size={17} />}
+                        {submitting ? '识别链接中…' : '开始解析'}
+                      </button>}
+                  </div>
+                  {inputError && <p className="alert danger" role="alert">{inputError}</p>}
+                </form>
+              </section>
+              <CrawlPanel onChange={() => void refresh()} />
+              {tasks.length > 0 && <section className="studio-panel queue-panel" aria-label="采集进度">
+                <div className="panel-heading"><h2>采集进度</h2><span className="mono muted">{tasks.length} 条</span></div>
+                <ol>
+                  {tasks.map(task => <li key={task.id}>
+                      <span className={`task-icon ${task.state}`}>{task.state === 'running' ? <LoaderCircle className="spinner" size={16} />
+                        : task.state === 'error' ? <CircleAlert size={16} /> : task.state === 'done' ? <Check size={16} /> : <Link2 size={16} />}</span>
+                      <div className="task-summary">
+                        <strong>{task.title || sourceName(task.url)}</strong>
+                        <p role="status">{task.state === 'queued' ? '等待解析'
+                          : task.state === 'error' ? task.error : task.state === 'done' ? '已入库' : task.stage || '识别链接'}</p>
+                      </div>
+                      {task.state === 'error' && <button className="text-button" type="button" onClick={() => schedule(task)}><RotateCw size={15} />重试</button>}
+                    </li>)}
+                </ol>
+              </section>}
+          </div>
+        </>}
 
-      {page === 'library' && data && <LibraryPanel nails={data.library.items} catalog={data.catalog} syncStates={data.syncStates} vision={vision}
-        onEdit={setEdit} onChange={() => void refresh()} />}
-      {page === 'publish' && <PublishPanel />}
+        {page === 'library' && data && <LibraryPanel nails={data.library.items} catalog={data.catalog} syncStates={data.syncStates} vision={vision}
+          onEdit={setEdit} onChange={() => void refresh()} />}
+        {page === 'publish' && <PublishPanel />}
+      </div>
       {edit && data && <Editor key={edit.id} nail={edit} catalog={data.catalog} vision={vision}
         onClose={() => setEdit(undefined)}
         onSave={() => {

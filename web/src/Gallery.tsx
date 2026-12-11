@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
+import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type Ref } from 'react';
 import { flushSync } from 'react-dom';
 import { ChevronUp, Crown, Images, Layers, Play, Search, SlidersHorizontal, Stamp, X } from 'lucide-react';
 import {
@@ -8,7 +8,7 @@ import {
 import { buildGalleryIndex, extendGalleryCatalog, galleryMatches } from './gallerySearch';
 import { colorSwatches, photoPalette, type PhotoVision } from './photoVision';
 import type { VisionIndex } from './recommend';
-import { BrowseHeader, CloseButton, Dialog, EmptyArt, Palette, Photo, SourceLink, Swatch, TagOptions, warmPhoto, WishButton } from './ui';
+import { BrowseHeader, CloseButton, CountBadge, Dialog, EmptyArt, Palette, Photo, SourceLink, Swatch, TagOptions, warmPhoto, WishButton } from './ui';
 import { useWishPriority, WishDecisions, type WishDecisionPanel } from './WishDecisions';
 import './gallery.css';
 
@@ -62,7 +62,7 @@ function shuffleRank(key: string, seed: number, previousFirst: string) {
 
 function NailCard({ nail, image, visual, wished, priority, onWish, onOpen, onRecord, eager, highPriority, showSource, observeCard }: {
   nail: Nail; image: NailImage; wished: boolean; onWish: () => void; onOpen: () => void; eager: boolean; highPriority: boolean; showSource: boolean;
-  priority?: boolean; onRecord?: () => void;
+  priority?: boolean; onRecord?: (trigger?: HTMLElement) => void;
   visual?: PhotoVision; observeCard: (element: HTMLDivElement | null) => void | (() => void);
 }) {
   const tags = [visual?.taxonomy.styles[0] || nail.taxonomy.styles[0],
@@ -92,7 +92,7 @@ function NailCard({ nail, image, visual, wished, priority, onWish, onOpen, onRec
         {(priority || onRecord) && <div className="card-wish-actions">
           {priority && <span className="wish-first-choice"><Crown size={14} aria-hidden="true" />本次预约首选</span>}
           {onRecord && <button type="button" className="text-button record-wish"
-            aria-label={`标记已做过 · ${nail.title}，第 ${position} 张`} onClick={onRecord}>
+            aria-label={`标记已做过 · ${nail.title}，第 ${position} 张`} onClick={event => onRecord(event.currentTarget)}>
             <Stamp size={15} aria-hidden="true" />盖章
           </button>}
         </div>}
@@ -122,7 +122,9 @@ function FilterSheet({ catalog, colorLabels, initial, countMatches, unit, wish, 
   const shownUnit = !wish && draft.expand ? '款设计' : unit;
   return <Dialog title="筛选美甲" className="filter-dialog" onClose={onClose} onEdgeBack={onClose}>
     <header className="filter-sheet-header"><h2>筛选</h2><CloseButton onClose={onClose} /></header>
-    <div className="filter-groups" role="group" aria-label="筛选类别">
+    <div className="filter-groups" role="group" aria-label="筛选类别"
+      style={{ '--group-index': filterGroups.indexOf(group) } as CSSProperties}>
+      <span className="filter-groups-thumb" aria-hidden="true" />
       {filterGroups.map(key => <button type="button" key={key} aria-pressed={group === key}
         onClick={() => setGroup(key)}>
         <span>{key === 'colors' ? '色系' : catalog[key].label}</span>
@@ -227,8 +229,44 @@ export const Gallery = memo(function Gallery({ data, vision, noteSearch, error, 
   const sentinel = useRef<HTMLDivElement>(null);
   const restoreScroll = useRef(list?.scroll ?? 0);
   const restored = useRef(false);
+  const stampFlight = useRef<Animation>(undefined);
   const observeCard = useMasonry();
   const { priority, pin } = useWishPriority();
+
+  useEffect(() => () => stampFlight.current?.cancel(), []);
+
+  function celebrateStamp(image: NailImage, trigger?: HTMLElement) {
+    if (!trigger || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const targetButton = document.querySelector<HTMLElement>('[data-journal-archive]');
+    const bead = document.querySelector<HTMLElement>('.stamp-flight');
+    if (!targetButton || !bead || typeof bead.animate !== 'function') return;
+    const origin = trigger.getBoundingClientRect();
+    const destination = targetButton.getBoundingClientRect();
+    const from = [origin.x + origin.width / 2, origin.y + origin.height / 2];
+    const to = [destination.x + destination.width / 2, destination.y + destination.height / 2];
+    const bend = [(from[0] + to[0]) * 0.5, Math.min(from[1], to[1]) - 44];
+    bead.style.setProperty('--swatch', image.dominantColor || '#AD4B54');
+    stampFlight.current?.cancel();
+    const frames = Array.from({ length: 9 }, (_, step) => {
+      const t = step / 8;
+      const point = from.map((value, i) => (1 - t) ** 2 * value + 2 * (1 - t) * t * bend[i] + t ** 2 * to[i]);
+      return {
+        transform: `translate3d(${point[0]}px,${point[1]}px,0) translate(-50%,-50%) rotate(${t * 36 - 18}deg) scale(${1.05 - t * 0.55})`,
+        opacity: t < 0.78 ? Math.min(1, 0.25 + t * 5) : (1 - t) * 4.5,
+      };
+    });
+    const animation = bead.animate(frames, { duration: 360, easing: 'cubic-bezier(.22, .68, .36, 1)' });
+    stampFlight.current = animation;
+    animation.onfinish = () => {
+      if (targetButton.isConnected && typeof targetButton.animate === 'function') {
+        targetButton.animate([
+          { transform: 'scale(1)' },
+          { transform: 'scale(1.05)', offset: 0.45 },
+          { transform: 'scale(1)' },
+        ], { duration: 180, easing: 'cubic-bezier(.22, 1, .36, 1)' });
+      }
+    };
+  }
 
   const sortByRelevance = !galleryOrder.shuffled
     && (Boolean(filters.q.trim()) || filters.colors.length > 0 || dimensions.some(group => filters.taxonomy[group].length > 0));
@@ -427,9 +465,10 @@ export const Gallery = memo(function Gallery({ data, vision, noteSearch, error, 
         aria-expanded={filterOpen} aria-haspopup="dialog" disabled={!data}
         onClick={event => { event.currentTarget.focus({ preventScroll: true }); setFilterOpen(true); }}>
         <SlidersHorizontal size={20} aria-hidden="true" />
-        {filterCount > 0 && <span className="wish-count" aria-hidden="true">{filterCount}</span>}
+        <CountBadge count={filterCount} />
       </button>
     </BrowseHeader>
+    {filters.wish && <Swatch color="#AD4B54" className="stamp-flight" />}
 
     <main id="gallery-content" className="gallery-shell" aria-label={filters.wish ? '想做' : '细心挑'}>
       {data && <>
@@ -462,7 +501,10 @@ export const Gallery = memo(function Gallery({ data, vision, noteSearch, error, 
           <div className="masonry" aria-label="美甲款式">
             {cards.slice(0, limit).map(({ nail, image, key, visual }, index) => <NailCard key={key}
               nail={nail} image={image} visual={visual} wished={wishes.has(key)} showSource={filters.wish}
-              priority={key === priorityKey} onRecord={filters.wish && onRecordWish ? () => onRecordWish(nail, image) : undefined}
+              priority={key === priorityKey} onRecord={filters.wish && onRecordWish ? trigger => {
+                celebrateStamp(image, trigger);
+                onRecordWish(nail, image);
+              } : undefined}
               onWish={() => onWish(nail, image)} onOpen={() => onOpen(nail, image)}
               eager={index < 8} highPriority={index < 4} observeCard={observeCard} />)}
           </div>
@@ -473,6 +515,10 @@ export const Gallery = memo(function Gallery({ data, vision, noteSearch, error, 
           <EmptyArt />
           <h2>{filters.wish ? (hasFilters ? '没有匹配的想做图片' : '还没有想做的图片')
             : items?.length ? '当前筛选下没有美甲' : '还没有收录美甲'}</h2>
+          {filters.wish && !hasFilters && <>
+            <p className="muted empty-copy">在随心选右滑，或点亮卡片上的小红心，心动的款式就会收进这里。</p>
+            {onHome && <button type="button" className="button" onClick={onHome}>去随心选逛逛</button>}
+          </>}
           {hasFilters && <button type="button" className="button" onClick={clearFilters}>清空筛选</button>}
           {!filters.wish && hasFilters && <div className="empty-suggestions" aria-label="试试搜索这些灵感">
             {HOT_SEARCHES.slice(0, 4).map(({ label, color }) => <button type="button" key={label} className="pill"

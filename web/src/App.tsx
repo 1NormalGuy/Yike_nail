@@ -113,6 +113,7 @@ export function App({ loadHeadingFont, onStartupReady }: { loadHeadingFont: () =
   const [wishes, setWishes] = useState(() => storedWishes(WISH_KEY));
   const [feedback, setFeedback] = useState(readSwipeFeedback);
   const [notice, setNotice] = useState<Notice>();
+  const [toastLeaving, setToastLeaving] = useState(false);
   const [journal, setJournal] = useState<JournalRecord[]>();
   const [notes, setNotes] = useState<Record<string, Record<string, NoteDetails>>>({});
   const [noteError, setNoteError] = useState('');
@@ -122,6 +123,7 @@ export function App({ loadHeadingFont, onStartupReady }: { loadHeadingFont: () =
   const [attempt, setAttempt] = useState(0);
   const [galleryOrders, setGalleryOrders] = useState(() => ({ library: newGalleryOrder(), wishes: newGalleryOrder() }));
   const [stageEntering, setStageEntering] = useState(false);
+  const [stageDir, setStageDir] = useState<'to-feed' | 'to-gallery' | 'to-wishes'>('to-gallery');
   const feed = useRef<FeedSession>({});
   const gallery = useRef<GalleryHandle | null>(null);
   const feedShuffle = useRef<(() => boolean) | null>(null);
@@ -274,6 +276,17 @@ export function App({ loadHeadingFont, onStartupReady }: { loadHeadingFont: () =
     if (route.baseView === 'feed') window.scrollTo({ top: 0, behavior: 'instant' });
   }, [route.baseView]);
 
+  useLayoutEffect(() => {
+    const media = matchMedia('(prefers-color-scheme: dark)');
+    const sync = () => {
+      const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+      if (meta) meta.content = media.matches ? '#181311' : '#FBF6F1';
+    };
+    sync();
+    media.addEventListener?.('change', sync);
+    return () => media.removeEventListener?.('change', sync);
+  }, []);
+
   useEffect(() => {
     const request = new AbortController();
     const { signal } = request;
@@ -337,9 +350,24 @@ export function App({ loadHeadingFont, onStartupReady }: { loadHeadingFont: () =
   }, [attempt, swipeEntry, loadHeadingFont]);
 
   useEffect(() => {
-    if (!notice) return;
-    const timeout = window.setTimeout(() => setNotice(undefined), notice.duration ?? 2400);
-    return () => window.clearTimeout(timeout);
+    if (!notice) { setToastLeaving(false); return; }
+    setToastLeaving(false);
+    let clearTimer: number | undefined;
+    const timeout = window.setTimeout(() => {
+      if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        setNotice(undefined);
+        return;
+      }
+      setToastLeaving(true);
+      clearTimer = window.setTimeout(() => {
+        setNotice(undefined);
+        setToastLeaving(false);
+      }, 130);
+    }, notice.duration ?? 2400);
+    return () => {
+      window.clearTimeout(timeout);
+      window.clearTimeout(clearTimer);
+    };
   }, [notice]);
 
   const retry = useCallback(() => {
@@ -442,6 +470,7 @@ export function App({ loadHeadingFont, onStartupReady }: { loadHeadingFont: () =
         writeFilters(params, filters);
       }, false, browseState({ list: options.filters ? undefined : restored?.list, feedStart: options.start,
         galleryVisit: options.filters ? Date.now() : restored?.visit }));
+      setStageDir(base === 'feed' ? 'to-feed' : wish ? 'to-wishes' : 'to-gallery');
       setStageEntering(animate);
       setRoute(readLocation());
     };
@@ -619,23 +648,25 @@ export function App({ loadHeadingFont, onStartupReady }: { loadHeadingFont: () =
     return () => window.removeEventListener('online', sync);
   }, [data, journal, wished]);
   const playing = route.baseView === 'feed';
-  const toast = <div className="toast-region gallery-toast" data-in-browse={!route.nailId && !journalOpen || undefined} role="status">{notice && <div className="toast">
+  const toast = <div className="toast-region gallery-toast" data-in-browse={!route.nailId && !journalOpen || undefined} role="status">{notice && <div className="toast" data-leaving={toastLeaving || undefined}>
     {notice.message}{notice.undo && <button type="button" className="toast-action" onClick={() => {
       setNotice(undefined);
+      setToastLeaving(false);
       notice.undo?.();
     }}>撤回</button>}
   </div>}</div>;
 
   return <>
     <div key={playing ? 'feed' : `${route.filters.wish ? 'wishes' : 'gallery'}-${route.galleryVisit ?? ''}`}
-      className={stageEntering ? 'stage-entering' : undefined}>
+      className={stageEntering ? 'stage-entering' : undefined}
+      data-stage-dir={stageEntering ? stageDir : undefined}>
       {!playing
         ? <Gallery data={data} vision={vision} error={error} onRetry={retry} filters={route.filters} wishes={wished}
             noteSearch={noteSearch} onHome={goHome}
             onRecordWish={stampWish}
             decisionPanel={route.wishDecision} onDecisionPanel={panel => panel ? openLayer({ wishDecision: panel }) : closeLayer()}
             wishTools={<>
-              <button type="button" className="button" onClick={() => openLayer({ journal: { view: 'archive' } })}>
+              <button type="button" className="button" data-journal-archive="true" onClick={() => openLayer({ journal: { view: 'archive' } })}>
                 已做过手账{journal?.length ? ` · ${journal.length}` : ''}</button>
               <button type="button" className="button" onClick={() => openLayer({ journal: { view: 'transfer' } })}>手账迁移</button>
             </>}
@@ -651,7 +682,7 @@ export function App({ loadHeadingFont, onStartupReady }: { loadHeadingFont: () =
             onNotice={announce} onTag={browseTag} onHome={goHome} onOpen={openDetail} onWishGallery={openWishGallery} />}
     </div>
 
-    {detailNail && detailImage && <Detail key={detailNail.id} nail={detailNail} startImage={detailImage} vision={data ? vision : entryBatch?.vision}
+    {detailNail && detailImage && <Detail nail={detailNail} startImage={detailImage} vision={data ? vision : entryBatch?.vision}
       libraryItems={data?.library.items}
       loadingAlbum={!data} onRetryAlbum={!data && error ? retry : undefined}
       loadingNote={Boolean(detailPath && !detailNotes && noteError !== detailPath)}
@@ -681,8 +712,8 @@ export function App({ loadHeadingFont, onStartupReady }: { loadHeadingFont: () =
     <ModeDock playing={playing} wishActive={route.filters.wish} onChange={nextPlaying => switchView(nextPlaying ? 'feed' : 'gallery', { wish: false })}
       onShuffle={() => {
         const changed = playing ? feedShuffle.current?.() : gallery.current?.shuffle();
-        if (!changed) announce('当前没有其他图片可换顺序');
-        else if (!playing) announce('已随机换换顺序');
+        if (!changed) announce('当前只有这一款，暂时没法换顺序');
+        else if (!playing) announce('已为你重新洗牌');
         return Boolean(changed);
       }} />
     {!(detailNail && detailImage) && !journalOpen && toast}

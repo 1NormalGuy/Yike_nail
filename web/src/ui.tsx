@@ -1,4 +1,4 @@
-import { Component, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { Component, createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { ArrowUp, Check, ChevronLeft, ChevronRight, ExternalLink, Heart, ImageOff, LayoutGrid, PanelsTopLeft, RotateCw, Sparkles, X } from 'lucide-react';
 import { asset, dimensions, feedPhotoAsset, photoAsset, toggleValue, type Catalog, type Dimension, type NailImage, type Taxonomy } from './data';
 
@@ -17,6 +17,45 @@ export function warmPhoto(url: string) {
   if (warmRing.length > WARM_POOL_LIMIT) warmRing.shift();
 }
 
+function pulseHeart(icon: SVGSVGElement | null, positive: boolean) {
+  if (!icon || matchMedia('(prefers-reduced-motion: reduce)').matches || typeof icon.animate !== 'function') return;
+  icon.getAnimations().forEach(animation => animation.cancel());
+  if (positive) {
+    icon.animate([
+      { transform: 'scale(1)' },
+      { transform: 'scale(1.24)', offset: 0.42 },
+      { transform: 'scale(.95)', offset: 0.78 },
+      { transform: 'scale(1)' },
+    ], { duration: 220, easing: 'cubic-bezier(.22, .88, .34, 1)' });
+  } else {
+    icon.animate([
+      { transform: 'scale(1)' },
+      { transform: 'scale(.84)', offset: 0.45 },
+      { transform: 'scale(1)' },
+    ], { duration: 160, easing: 'cubic-bezier(.2, 0, 0, 1)' });
+  }
+}
+
+export function IconSwap({ second, firstIcon, secondIcon }: {
+  second: boolean; firstIcon: ReactNode; secondIcon: ReactNode;
+}) {
+  return <span className="icon-swap" data-second={second || undefined} aria-hidden="true">
+    <span className="icon-swap-item is-first">{firstIcon}</span>
+    <span className="icon-swap-item is-overlay is-second">{secondIcon}</span>
+  </span>;
+}
+
+export function CountBadge({ count }: { count: number }) {
+  const prevRef = useRef(count);
+  useEffect(() => { prevRef.current = count; }, [count]);
+  if (count <= 0) return null;
+  const prev = prevRef.current;
+  const trend = prev === 0 && count > 0 ? 'enter' : count > prev ? 'up' : count < prev ? 'down' : 'none';
+  return <span className="wish-count" aria-hidden="true" data-trend={trend !== 'none' ? trend : undefined}>
+    <span className="wish-count-value" key={count} data-trend={trend === 'up' || trend === 'down' ? trend : undefined}>{count}</span>
+  </span>;
+}
+
 export function Brand({ studio = false, href = './', onHome }: { studio?: boolean; href?: string; onHome?: () => void }) {
   return <a className="brand" href={href} onClick={onHome && (event => {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -32,17 +71,21 @@ export function BrowseHeader({ children, below, wishCount, wishActive, wishPulse
   children: ReactNode; below?: ReactNode; wishCount: number; wishActive?: boolean; wishPulse?: number; onWish: () => void; scrolled?: boolean;
   onHome?: () => void;
 }) {
-  const [press, setPress] = useState(0);
+  const heartRef = useRef<SVGSVGElement>(null);
+  const pulseRef = useRef(wishPulse);
+  useEffect(() => {
+    if (wishPulse > pulseRef.current) pulseHeart(heartRef.current, true);
+    pulseRef.current = wishPulse;
+  }, [wishPulse]);
   return <header className="site-header" data-scrolled={scrolled || undefined}>
     <div className="header-inner">
       <Brand onHome={onHome} />
       <div className="header-tool">{children}</div>
       <button type="button" className="icon-button header-wish" aria-label="想做" aria-pressed={wishActive}
         aria-description={wishCount ? `已收藏 ${wishCount} 张` : undefined} title="想做"
-        onClick={() => { setPress(value => value + 1); onWish(); }}>
-        <Heart key={press + wishPulse} className={press || wishPulse ? 'wish-pop' : undefined} size={21}
-          fill={wishActive ? 'currentColor' : 'none'} aria-hidden="true" />
-        {wishCount > 0 && <span className="wish-count" aria-hidden="true"><span className="wish-count-value" key={wishCount}>{wishCount}</span></span>}
+        onClick={() => { pulseHeart(heartRef.current, !wishActive); onWish(); }}>
+        <Heart ref={heartRef} size={21} fill={wishActive ? 'currentColor' : 'none'} aria-hidden="true" />
+        <CountBadge count={wishCount} />
       </button>
       {__STUDIO__ && <a className="icon-button studio-entry" href="?studio=collect" aria-label="进入管理台" title="进入管理台">
         <PanelsTopLeft size={19} />
@@ -86,8 +129,9 @@ export function ModeDock({ playing, wishActive, onChange, onShuffle }: {
         if (toTop) window.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
         else if (onShuffle()) setSpin(value => value + 1);
       }}>
-      {toTop ? <ArrowUp size={20} aria-hidden="true" />
-        : <RotateCw key={spin} className={spin ? 'dock-shuffle-spin' : undefined} size={20} aria-hidden="true" />}
+      <IconSwap second={toTop}
+        firstIcon={<span className="dock-shuffle-rotor" style={{ transform: spin ? `rotate(${spin * 360}deg)` : undefined }}><RotateCw size={20} /></span>}
+        secondIcon={<ArrowUp size={20} />} />
     </button>
   </div>;
 }
@@ -187,11 +231,11 @@ export function Photo({ image, src, preferPreview = false, underlay, alt, eager 
 export function WishButton({ wished, locked = false, onClick, className = '', label = false, target = '这张图' }: {
   wished: boolean; locked?: boolean; onClick: () => void; className?: string; label?: boolean; target?: string;
 }) {
-  const [press, setPress] = useState(0);
+  const heartRef = useRef<SVGSVGElement>(null);
   const name = locked ? `馆主已将${target}加入想做` : `${wished ? '取消想做' : '加入想做'} · ${target}`;
   return <button type="button" className={`wish-button ${className}`} aria-pressed={wished}
-    aria-label={name} title={name} onClick={() => { setPress(value => value + 1); onClick(); }}>
-    <Heart key={press} className={press ? 'wish-pop' : undefined} size={18} fill={wished ? 'currentColor' : 'none'} />
+    aria-label={name} title={name} onClick={() => { pulseHeart(heartRef.current, !wished); onClick(); }}>
+    <Heart ref={heartRef} size={18} fill={wished ? 'currentColor' : 'none'} />
     {label && <span>{wished ? '已想做' : '想做'}</span>}
   </button>;
 }
@@ -280,40 +324,139 @@ export function Arrow({ direction, onClick, disabled = false }: {
     aria-label={label} title={label} onClick={onClick} disabled={disabled}><Icon size={20} /></button>;
 }
 
+const DialogCloseContext = createContext<((afterClose?: () => void, via?: 'default' | 'edge') => void) | null>(null);
+
+function spawnDialogExitGhost(dialog: HTMLDialogElement, inner: HTMLElement, className: string, via: 'default' | 'edge') {
+  const rect = inner.getBoundingClientRect();
+  if (!rect.width || !rect.height) return;
+  const sources = [inner, ...Array.from(inner.querySelectorAll<HTMLElement>('*'))];
+  const scrollPositions = sources.map(el => [el.scrollTop, el.scrollLeft] as const);
+
+  const ghost = document.createElement('div');
+  ghost.className = `dialog dialog-exit-ghost ${className}`.trim();
+  ghost.dataset.closing = via;
+  ghost.setAttribute('aria-hidden', 'true');
+  ghost.inert = true;
+  const edgeX = dialog.style.getPropertyValue('--edge-drag-x');
+  if (edgeX) ghost.style.setProperty('--edge-drag-x', edgeX);
+
+  const innerClone = inner.cloneNode(true) as HTMLElement;
+  innerClone.removeAttribute('id');
+  innerClone.querySelectorAll('[id]').forEach(el => el.removeAttribute('id'));
+  innerClone.style.position = 'fixed';
+  innerClone.style.left = `${rect.left}px`;
+  innerClone.style.top = `${rect.top}px`;
+  innerClone.style.width = `${rect.width}px`;
+  innerClone.style.height = `${rect.height}px`;
+  innerClone.style.margin = '0';
+
+  ghost.append(innerClone);
+  document.body.append(ghost);
+
+  const targets = [innerClone, ...Array.from(innerClone.querySelectorAll<HTMLElement>('*'))];
+  targets.forEach((el, index) => {
+    const [top, left] = scrollPositions[index] ?? [0, 0];
+    if (top) el.scrollTop = top;
+    if (left) el.scrollLeft = left;
+  });
+
+  let removed = false;
+  const cleanup = () => {
+    if (removed) return;
+    removed = true;
+    window.clearTimeout(timer);
+    innerClone.removeEventListener('animationend', onEnd);
+    ghost.remove();
+  };
+  const onEnd = (event: AnimationEvent) => {
+    if (event.target === innerClone) cleanup();
+  };
+  const timer = window.setTimeout(cleanup, via === 'edge' ? 175 : 165);
+  innerClone.addEventListener('animationend', onEnd);
+}
+
 function EdgeBack({ onBack }: { onBack: () => void }) {
-  const swipe = useRef<{ pointer: number; x: number; y: number; horizontal?: boolean }>(undefined);
+  const requestClose = useContext(DialogCloseContext);
+  const swipe = useRef<{
+    pointer: number; x: number; y: number; time: number; horizontal?: boolean;
+    dialog: HTMLDialogElement | null; inner: HTMLElement | null;
+  }>(undefined);
+
+  function finish(clientX: number, clientY: number, cancelled = false) {
+    const start = swipe.current;
+    if (!start) return;
+    swipe.current = undefined;
+    const { dialog, inner } = start;
+    const dx = Math.max(0, clientX - start.x);
+    const dy = Math.abs(clientY - start.y);
+    const duration = Math.max(1, performance.now() - start.time);
+    const shouldClose = !cancelled && start.horizontal
+      && (dx >= 64 || (dx >= 32 && dx / duration >= 0.45)) && dx >= dy * 1.35;
+    if (dialog) {
+      delete dialog.dataset.draggingBack;
+      dialog.style.removeProperty('--edge-drag-progress');
+    }
+    if (shouldClose) {
+      if (requestClose) requestClose(onBack, 'edge');
+      else onBack();
+      return;
+    }
+    if (dialog) dialog.style.removeProperty('--edge-drag-x');
+    if (start.horizontal && dx > 0 && inner && !matchMedia('(prefers-reduced-motion: reduce)').matches && typeof inner.animate === 'function') {
+      inner.animate([
+        { transform: `translate3d(${dx}px, 0, 0)` },
+        { transform: 'translate3d(0, 0, 0)' },
+      ], { duration: 180, easing: 'cubic-bezier(.22, 1, .36, 1)' });
+    }
+  }
 
   return <div className="dialog-back-edge" aria-hidden="true"
     onPointerDown={event => {
       if (event.pointerType !== 'touch' || !event.isPrimary) return;
-      swipe.current = { pointer: event.pointerId, x: event.clientX, y: event.clientY };
+      swipe.current = {
+        pointer: event.pointerId, x: event.clientX, y: event.clientY, time: performance.now(),
+        dialog: event.currentTarget.closest('dialog'), inner: event.currentTarget.parentElement,
+      };
       event.currentTarget.setPointerCapture(event.pointerId);
     }}
     onPointerMove={event => {
       const start = swipe.current;
-      if (!start || start.pointer !== event.pointerId || start.horizontal !== undefined) return;
+      if (!start || start.pointer !== event.pointerId) return;
       const dx = event.clientX - start.x;
       const dy = Math.abs(event.clientY - start.y);
-      if (dx >= 20 && dx >= dy * 1.4) start.horizontal = true;
-      else if (dy >= 20 && dy >= Math.abs(dx) * 1.4) start.horizontal = false;
+      if (start.horizontal === undefined) {
+        if (dx >= 18 && dx >= dy * 1.35) start.horizontal = true;
+        else if (dy >= 18 && dy >= Math.abs(dx) * 1.35) start.horizontal = false;
+      }
+      if (start.horizontal && start.dialog) {
+        const dragX = Math.max(0, dx);
+        start.dialog.dataset.draggingBack = 'true';
+        start.dialog.style.setProperty('--edge-drag-x', `${dragX}px`);
+        start.dialog.style.setProperty('--edge-drag-progress', `${Math.min(1, dragX / Math.max(1, window.innerWidth))}`);
+      }
     }}
     onPointerUp={event => {
-      const start = swipe.current;
-      if (!start || start.pointer !== event.pointerId) return;
-      swipe.current = undefined;
-      const dx = event.clientX - start.x;
-      if (start.horizontal && dx >= 64 && dx >= Math.abs(event.clientY - start.y) * 1.4) onBack();
+      if (swipe.current?.pointer === event.pointerId) finish(event.clientX, event.clientY);
     }}
-    onPointerCancel={() => { swipe.current = undefined; }}
-    onLostPointerCapture={() => { swipe.current = undefined; }} />;
+    onPointerCancel={event => {
+      if (swipe.current?.pointer === event.pointerId) finish(event.clientX, event.clientY, true);
+    }}
+    onLostPointerCapture={event => {
+      if (swipe.current?.pointer === event.pointerId) finish(swipe.current.x, swipe.current.y, true);
+    }} />;
 }
 
-export function Dialog({ title, onClose, onEdgeBack, onEnterEnd, top, className = '', children }: {
+export function Dialog({ title, onClose, onEdgeBack, onEnterEnd, canDismiss, top, className = '', children }: {
   title: string; onClose: () => void; onEdgeBack?: () => void; onEnterEnd?: () => void;
-  top?: ReactNode; className?: string; children: ReactNode;
+  canDismiss?: () => boolean; top?: ReactNode; className?: string; children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const innerRef = useRef<HTMLDivElement>(null);
+  const latest = useRef({ onClose, canDismiss, className });
+  latest.current = { onClose, canDismiss, className };
+
   useEffect(() => {
+    document.querySelectorAll('.dialog-exit-ghost').forEach(node => node.remove());
     const dialog = ref.current;
     const opener = document.activeElement;
     dialog?.showModal();
@@ -323,18 +466,34 @@ export function Dialog({ title, onClose, onEdgeBack, onEnterEnd, top, className 
     };
   }, []);
 
-  return <dialog ref={ref} aria-label={title} className={`dialog ${className}`}
-    onClick={event => { if (event.target === event.currentTarget) onClose(); }}
-    onCancel={event => { event.preventDefault(); onClose(); }}>
-    {top}
-    <div className="dialog-inner" onAnimationEnd={onEnterEnd && (event => {
-      if (event.target === event.currentTarget) onEnterEnd();
-    })}>{children}{onEdgeBack && <EdgeBack onBack={onEdgeBack} />}</div>
-  </dialog>;
+  function requestClose(afterClose?: () => void, via: 'default' | 'edge' = 'default') {
+    if (!afterClose && latest.current.canDismiss && !latest.current.canDismiss()) {
+      latest.current.onClose();
+      return;
+    }
+    const done = afterClose ?? latest.current.onClose;
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches && ref.current && innerRef.current) {
+      spawnDialogExitGhost(ref.current, innerRef.current, latest.current.className, via);
+    }
+    done();
+  }
+
+  return <DialogCloseContext.Provider value={requestClose}>
+    <dialog ref={ref} aria-label={title} className={`dialog ${className}`}
+      onClick={event => { if (event.target === event.currentTarget) requestClose(); }}
+      onCancel={event => { event.preventDefault(); requestClose(); }}>
+      {top}
+      <div ref={innerRef} className="dialog-inner" onAnimationEnd={onEnterEnd && (event => {
+        if (event.target === event.currentTarget) onEnterEnd();
+      })}>{children}{onEdgeBack && <EdgeBack onBack={onEdgeBack} />}</div>
+    </dialog>
+  </DialogCloseContext.Provider>;
 }
 
 export function CloseButton({ onClose }: { onClose: () => void }) {
-  return <button type="button" className="icon-button close-button" aria-label="关闭" onClick={onClose}><X size={21} /></button>;
+  const requestClose = useContext(DialogCloseContext);
+  return <button type="button" className="icon-button close-button" aria-label="关闭"
+    onClick={() => requestClose ? requestClose(onClose) : onClose()}><X size={21} /></button>;
 }
 
 export function ToolLoading({ onClose, failed = false, inline = false }: {

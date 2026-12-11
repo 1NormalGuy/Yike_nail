@@ -217,7 +217,7 @@ export default function FeedRecipe({ profile, vocab, picks, onClose, onExplore, 
   return <>
     <div className="taste-recipe-content">
       {recipe.steps < 6
-      ? <><p className="taste-intro">已有 {recipe.steps} / 6 张评价。左右滑表态可生成审美配方。</p>
+      ? <><p className="taste-intro">再表态 {6 - recipe.steps} 张，即可生成专属审美手账（已评 {recipe.steps} / 6）</p>
         <div className="taste-progress" aria-hidden="true">{Array.from({ length: 6 }, (_, index) => (
           <span key={index} data-filled={index < recipe.steps || undefined} />
         ))}</div></>

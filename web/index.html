@@ -21,9 +21,9 @@
         background: radial-gradient(ellipse at 50% 42%, #fffdfb 0%, #fbf6f1 62%);
         color: #2c211d; text-align: center;
         font: 14px/1.55 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
-        transition: opacity 180ms ease-out;
+        transition: opacity 200ms cubic-bezier(.22, 1, .36, 1), transform 200ms cubic-bezier(.22, 1, .36, 1);
       }
-      html[data-yike-startup="leaving"] #yike-startup { opacity: 0; pointer-events: none; }
+      html[data-yike-startup="leaving"] #yike-startup { opacity: 0; transform: scale(1.015); pointer-events: none; }
       .startup-brand { display: grid; justify-items: center; gap: 12px; }
       .startup-avatar {
         display: grid; place-items: center; position: relative; width: clamp(72px, 20vw, 92px);
@@ -46,13 +46,35 @@
       html[data-yike-startup="recovery"] :is(.startup-status, .startup-progress) { display: none; }
       html[data-yike-startup="recovery"] .startup-recovery { display: grid; justify-items: center; }
       @keyframes startup-pulse { from { opacity: .35; transform: scaleX(.5); } to { opacity: .8; transform: scaleX(1); } }
+      @media (prefers-color-scheme: dark) {
+        html { background: #181311; }
+        html[data-yike-startup] #yike-startup {
+          background: radial-gradient(ellipse at 50% 42%, #231c19 0%, #181311 66%);
+          color: #f6efe9;
+        }
+        .startup-avatar {
+          border-color: #3d312b; background: #2d2420; color: #f4b6bc;
+          box-shadow: 0 10px 28px -12px rgb(0 0 0 / 55%);
+        }
+        .startup-status, .startup-recovery p { color: #c5b5ab; }
+        .startup-progress { background: #d46a74; }
+        .startup-recovery a { color: #f4b6bc; }
+      }
       @media (prefers-reduced-motion: reduce) {
         html[data-yike-startup] #yike-startup { transition: none; }
+        html[data-yike-startup="leaving"] #yike-startup { transform: none; }
         .startup-progress { animation: none; }
       }
     </style>
     <script>
       (() => {
+        const darkMedia = matchMedia('(prefers-color-scheme: dark)');
+        const syncTheme = () => {
+          const meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.content = darkMedia.matches ? '#181311' : '#FBF6F1';
+        };
+        syncTheme();
+        darkMedia.addEventListener?.('change', syncTheme);
         const params = new URLSearchParams(location.search);
         if (params.has('studio') || params.has('nail') || ['gallery', 'detail'].includes(params.get('mode'))) return;
         const page = document.documentElement;

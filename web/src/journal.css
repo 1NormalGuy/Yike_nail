@@ -5,7 +5,10 @@
 .journal-dialog p { color: var(--ink-secondary); font-size: 13px; overflow-wrap: anywhere; }
 .journal-empty { display: flex; align-items: center; gap: 10px; min-height: 96px; }
 .journal-entries { display: grid; gap: 10px; margin-top: 16px; list-style: none; }
-.journal-entries li { display: flex; align-items: flex-start; gap: 12px; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius-md); }
+.journal-entries li {
+  display: flex; align-items: flex-start; gap: 12px; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius-md);
+  animation: disclosure-in 170ms var(--ease-spring);
+}
 .journal-entry-text { flex: 1; min-width: 0; display: grid; justify-items: start; gap: 4px; }
 .journal-entry-text h3 { overflow-wrap: anywhere; }
 .journal-stamp { border: 1px solid var(--accent-rose); border-radius: var(--radius-xs); color: var(--accent-rose-ink); background: var(--accent-rose-soft); padding: 2px 6px; font-size: 11px; }
@@ -13,6 +16,7 @@
 .journal-entry-actions .text-button { min-height: 44px; }
 .journal-dialog .journal-delete { color: var(--state-danger); }
 .journal-form, .journal-migrate, .journal-migrate section, .journal-backup-actions { display: grid; justify-items: stretch; gap: 12px; margin-top: 12px; }
+.journal-backup-actions { animation: disclosure-in 170ms var(--ease-spring); }
 .journal-migrate { gap: 18px; }
 .journal-migrate section { margin: 0; justify-items: start; }
 .journal-migrate section + section { border-top: 1px solid var(--line); padding-top: 14px; }
@@ -28,7 +32,13 @@
 .journal-upload:focus-within { outline: 2px solid var(--accent-rose); outline-offset: 2px; }
 .journal-upload input { position: absolute; width: 100%; height: 100%; inset: 0; opacity: 0; cursor: pointer; }
 .journal-footer { display: flex; justify-content: flex-end; }
-.journal-confirm { display: grid; gap: 8px; border: 1px solid var(--border-mist); border-radius: var(--radius-sm); padding: 10px; background: var(--bg-almond); }
+.journal-confirm {
+  display: grid; gap: 8px; border: 1px solid var(--border-mist); border-radius: var(--radius-sm); padding: 10px; background: var(--bg-almond);
+  animation: disclosure-in 170ms var(--ease-spring);
+}
 .journal-dialog .gallery-toast { top: max(8px, env(safe-area-inset-top)); bottom: auto; }
 
 @media (max-width: 520px) { .journal-dialog .dialog-inner { padding: 18px; } }
+@media (prefers-reduced-motion: reduce) {
+  .journal-entries li, .journal-backup-actions, .journal-confirm { animation: none; }
+}

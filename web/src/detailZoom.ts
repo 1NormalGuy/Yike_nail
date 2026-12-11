@@ -58,17 +58,30 @@ export function useDetailZoom(track: RefObject<HTMLDivElement | null>, photo: Si
   const tap = useRef<{ at: Point; time: number }>(undefined);
   const lastTouch = useRef(-Infinity);
   const mouse = useRef<{ start: Point; moved: boolean }>(undefined);
+  const resetTimer = useRef<number | undefined>(undefined);
+
+  useEffect(() => () => window.clearTimeout(resetTimer.current), []);
 
   function update(next: View) {
+    if (next.scale > 1) window.clearTimeout(resetTimer.current);
     current.current = next;
     setView(next);
   }
 
   function reset() {
+    window.clearTimeout(resetTimer.current);
     touch.current = undefined;
     tap.current = undefined;
     setTracking(false);
-    update(restingView);
+    const active = current.current;
+    if (active.scale > 1 && active.origin && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      update({ x: 0, y: 0, scale: 1, origin: active.origin });
+      resetTimer.current = window.setTimeout(() => {
+        if (current.current.scale === 1) update(restingView);
+      }, 210);
+    } else {
+      update(restingView);
+    }
   }
 
   function toggle(at?: Point, mouseBounds?: DOMRect) {
@@ -227,7 +240,7 @@ export function useDetailZoom(track: RefObject<HTMLDivElement | null>, photo: Si
     if (event.pointerType !== 'mouse') return;
     const at = point(event);
     if (mouse.current && event.buttons === 1 && distance(mouse.current.start, at) > gestureThreshold) mouse.current.moved = true;
-    if (current.current.origin) {
+    if (current.current.scale > 1 && current.current.origin) {
       update({ ...current.current, origin: mouseOrigin(at, event.currentTarget.getBoundingClientRect()) });
     }
   }

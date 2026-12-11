@@ -117,10 +117,14 @@ export function LibraryPanel({ nails, catalog, syncStates = {}, vision, onEdit, 
         </div>
       </div>
     </div>
-    {expanded && <div className="library-refinements">
-      <TagOptions catalog={catalog} values={filter.taxonomy} onChange={taxonomy => changeFilter({ ...filter, taxonomy })} />
-      {hasFilter && <button type="button" className="text-button" onClick={() => changeFilter({ ...filter, taxonomy: emptyTaxonomy() })}>清空分类筛选</button>}
-    </div>}
+    <div className="library-refinements-shell" data-open={expanded || undefined} inert={!expanded || undefined} aria-hidden={!expanded || undefined}>
+      <div className="library-refinements-clip">
+        <div className="library-refinements">
+          <TagOptions catalog={catalog} values={filter.taxonomy} onChange={taxonomy => changeFilter({ ...filter, taxonomy })} />
+          {hasFilter && <button type="button" className="text-button" onClick={() => changeFilter({ ...filter, taxonomy: emptyTaxonomy() })}>清空分类筛选</button>}
+        </div>
+      </div>
+    </div>
     <div className="library-toolbar">
       {shown.length > 0 && <label className="checkbox"><input type="checkbox" checked={visibleSelected.length === shown.length}
         onChange={() => setSelected(visibleSelected.length === shown.length ? [] : shown.map(nail => nail.id))} />全选当前结果</label>}

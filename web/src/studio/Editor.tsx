@@ -151,7 +151,7 @@ export function Editor({ nail, catalog, vision, onClose, onSave }: {
     <CloseButton onClose={() => { if (!busy) onClose(); }} />
     <header className="editor-header">
       <h2>编辑美甲</h2>
-      {restored && <p>已恢复上次未保存的编辑。</p>}
+      {restored && <p className="editor-restored-note">已恢复上次未保存的编辑。<button type="button" className="text-button" onClick={() => setConfirmDiscard(true)}>还原为原帖</button></p>}
     </header>
     <div className="editor-scroll">
       {nail.sourceType === 'video_cover' && <p className="alert info">这是视频笔记，只保存封面图。</p>}

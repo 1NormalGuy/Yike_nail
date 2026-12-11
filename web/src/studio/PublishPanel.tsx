@@ -70,7 +70,7 @@ export function PublishPanel() {
         {state.issue && <p className="alert warning">{state.issue}</p>}
         {state.synced && !job && <p className="alert success">本地正式库已推送到 GitHub。</p>}
         {result && <p className={`alert ${result.deployed ? 'success' : 'warning'}`} role="status">
-          {result.deployed ? '本次发布已在 GitHub Pages 上线。' : '本次改动已推送到 GitHub，Pages 上线尚待确认。'}
+          {result.deployed ? '本次发布已在 GitHub Pages 上线。' : '已推送到 GitHub，Pages 正在构建上线（约 1–2 分钟生效）。'}
         </p>}
         <div className="publish-actions"><button type="button" className="button primary" disabled={busy || !state.canPush}
           onClick={() => void push()}><UploadCloud size={17} />{busy ? '正在发布…' : state.synced ? '核查 Pages 上线状态' : '发布到 GitHub Pages'}</button></div>

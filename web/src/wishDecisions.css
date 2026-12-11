@@ -15,7 +15,7 @@
   gap: 5px;
   padding: 4px 9px;
   border-radius: var(--radius-full);
-  background: linear-gradient(110deg, #f8e8dd, #fcecef);
+  background: var(--wish-choice-gradient);
   color: var(--accent-rose-ink);
   font-size: 12px;
   font-weight: 700;

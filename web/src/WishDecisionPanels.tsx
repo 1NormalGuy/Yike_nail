@@ -25,6 +25,7 @@ export function WishTournament({ photos, onClose, onPin }: { photos: WishPhoto[]
   const [round, setRound] = useState(1);
   const [zoom, setZoom] = useState(1);
   const [origin, setOrigin] = useState(centered);
+  const [panning, setPanning] = useState(false);
   const drag = useRef<{ id: number; x: number; y: number; origin: typeof centered }>(undefined);
   const resultButton = useRef<HTMLButtonElement>(null);
   const challenger = entrants[round];
@@ -34,6 +35,7 @@ export function WishTournament({ photos, onClose, onPin }: { photos: WishPhoto[]
   function restart(full = false) {
     const next = drawEntrants(photos, full);
     drag.current = undefined;
+    setPanning(false);
     setOrigin(centered);
     setZoom(1);
     setEntrants(next);
@@ -43,6 +45,7 @@ export function WishTournament({ photos, onClose, onPin }: { photos: WishPhoto[]
 
   function select(photo: WishPhoto) {
     drag.current = undefined;
+    setPanning(false);
     setOrigin(centered);
     setZoom(1);
     setLeader(photo);
@@ -53,6 +56,7 @@ export function WishTournament({ photos, onClose, onPin }: { photos: WishPhoto[]
   function beginPan(event: PointerEvent<HTMLDivElement>) {
     if (zoom === 1 || !event.isPrimary || event.button !== 0) return;
     drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY, origin };
+    setPanning(true);
     event.currentTarget.setPointerCapture(event.pointerId);
   }
 
@@ -66,18 +70,29 @@ export function WishTournament({ photos, onClose, onPin }: { photos: WishPhoto[]
     });
   }
 
+  function endPan() {
+    drag.current = undefined;
+    setPanning(false);
+  }
+
   return <Dialog title="30 秒二选一" className="wish-compare-dialog" onClose={onClose} onEdgeBack={onClose}>
     <header className="wish-dialog-heading">
       <h2>30 秒二选一</h2>
       <CloseButton onClose={onClose} />
     </header>
     {challenger ? <>
-      <p className="wish-dialog-meta" role="status"><span>随机抽出 {entrants.length} 张收藏</span><span className="mono">第 {round} / {entrants.length - 1} 轮</span></p>
+      <p className="wish-dialog-meta" role="status">
+        <span>随机抽出 {entrants.length} 张收藏</span>
+        <span className="mono">第 {round} / {entrants.length - 1} 轮</span>
+        <span className="wish-round-bar" aria-hidden="true">
+          <span style={{ transform: `scaleX(${round / Math.max(1, entrants.length - 1)})` }} />
+        </span>
+      </p>
       <div className="wish-comparison">
         {[leader, challenger].map(photo => <section className="wish-comparison-choice" key={photo.key} aria-label={photo.nail.title}>
-          <div className="wish-comparison-frame" data-zoomed={zoom > 1 || undefined}
+          <div className="wish-comparison-frame" data-zoomed={zoom > 1 || undefined} data-panning={panning || undefined}
             style={{ '--zoom': zoom, '--zoom-x': `${origin.x}%`, '--zoom-y': `${origin.y}%` } as CSSProperties}
-            onPointerDown={beginPan} onPointerMove={pan} onLostPointerCapture={() => { drag.current = undefined; }}>
+            onPointerDown={beginPan} onPointerMove={pan} onPointerUp={endPan} onPointerCancel={endPan} onLostPointerCapture={endPan}>
             <Photo image={photo.image} alt={photo.nail.title} eager />
           </div>
           <button type="button" className="button" aria-label={`更想做这张 · ${photo.nail.title}`} onClick={() => select(photo)}>
@@ -88,7 +103,11 @@ export function WishTournament({ photos, onClose, onPin }: { photos: WishPhoto[]
       <label className="wish-zoom-control">
         <span>同步放大</span>
         <input type="range" min="1" max="3" step="0.25" value={zoom} aria-label="同步放大两张图"
-          onChange={event => { setZoom(Number(event.target.value)); setOrigin(centered); }} />
+          onChange={event => {
+            const next = Number(event.target.value);
+            setZoom(next);
+            if (next <= 1) setOrigin(centered);
+          }} />
         <output className="mono">{zoom}×</output>
       </label>
     </> : <div className="wish-comparison-result">
@@ -204,6 +223,7 @@ export function WishPairCompare({ photos, onClose, onPin }: {
   });
   const [zoom, setZoom] = useState(1);
   const [origin, setOrigin] = useState(centered);
+  const [panning, setPanning] = useState(false);
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState('');
   const drag = useRef<{ id: number; x: number; y: number; origin: typeof centered }>(undefined);
@@ -224,6 +244,7 @@ export function WishPairCompare({ photos, onClose, onPin }: {
   function beginPan(event: PointerEvent<HTMLDivElement>) {
     if (zoom === 1 || !event.isPrimary || event.button !== 0) return;
     drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY, origin };
+    setPanning(true);
     event.currentTarget.setPointerCapture(event.pointerId);
   }
 
@@ -235,6 +256,11 @@ export function WishPairCompare({ photos, onClose, onPin }: {
       x: clampOrigin(start.origin.x - (event.clientX - start.x) / (width * (zoom - 1)) * 100),
       y: clampOrigin(start.origin.y - (event.clientY - start.y) / (height * (zoom - 1)) * 100),
     });
+  }
+
+  function endPan() {
+    drag.current = undefined;
+    setPanning(false);
   }
 
   async function exportPoll(share = false) {
@@ -280,14 +306,14 @@ export function WishPairCompare({ photos, onClose, onPin }: {
     </div>}
     <div className="wish-comparison">
       {pair.map((photo, index) => <section className="wish-comparison-choice" key={photo.key} aria-label={`${index === 0 ? 'A 款' : 'B 款'} · ${photo.nail.title}`}>
-        <div className="wish-comparison-frame" data-zoomed={zoom > 1 || undefined}
+        <div className="wish-comparison-frame" data-zoomed={zoom > 1 || undefined} data-panning={panning || undefined}
           style={{ '--zoom': zoom, '--zoom-x': `${origin.x}%`, '--zoom-y': `${origin.y}%` } as CSSProperties}
-          onPointerDown={beginPan} onPointerMove={pan} onLostPointerCapture={() => { drag.current = undefined; }}>
+          onPointerDown={beginPan} onPointerMove={pan} onPointerUp={endPan} onPointerCancel={endPan} onLostPointerCapture={endPan}>
           <Photo image={photo.image} alt={photo.nail.title} eager />
           <span className="wish-duel-badge" aria-hidden="true">{index === 0 ? 'A' : 'B'}</span>
         </div>
         <button type="button" className="button" aria-pressed={priority === photo.key}
-          onClick={() => { onPin(photo); setStatus(`已将「${index === 0 ? 'A' : 'B'} 款」设为本次预约首选`); }}>
+          onClick={() => { onPin(photo); setStatus(`已将「${index === 0 ? 'A' : 'B'} 款」设为本次预约首选，已在想做置顶`); }}>
           <Crown size={15} aria-hidden="true" />{priority === photo.key ? '已是预约首选' : `设 ${index === 0 ? 'A' : 'B'} 为首选`}
         </button>
       </section>)}
@@ -296,7 +322,11 @@ export function WishPairCompare({ photos, onClose, onPin }: {
       <label className="wish-zoom-control">
         <span>同步放大</span>
         <input type="range" min="1" max="3" step="0.25" value={zoom} aria-label="同步放大两张图"
-          onChange={event => { setZoom(Number(event.target.value)); setOrigin(centered); }} />
+          onChange={event => {
+            const next = Number(event.target.value);
+            setZoom(next);
+            if (next <= 1) setOrigin(centered);
+          }} />
         <output className="mono">{zoom}×</output>
       </label>
       <div className="wish-duel-actions">
