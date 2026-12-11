@@ -117,8 +117,9 @@
   border-radius: 999px;
   display: grid;
   place-items: center;
-  background: rgb(173 75 84 / 92%);
+  background: var(--accent-rose-ink);
   color: var(--bg-surface);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 22%);
   font-size: 13px;
   font-weight: 700;
   pointer-events: none;

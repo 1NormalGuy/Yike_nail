@@ -49,6 +49,10 @@ interface Gesture {
   pointer: number;
   x: number;
   y: number;
+  baseRawX?: number;
+  baseRawY?: number;
+  baseCross?: number;
+  caughtReturn?: boolean;
   time: number;
   horizontalThreshold: number;
   verticalThreshold: number;
@@ -86,6 +90,11 @@ const clamp = (value: number, low: number, high: number) => Math.min(high, Math.
 function rubberBandEdge(distance: number, max = 56, coeff = 0.32) {
   const abs = Math.abs(distance);
   return Math.sign(distance) * (max * (1 - 1 / ((abs * coeff) / max + 1)));
+}
+
+function invertRubberBandEdge(rendered: number, max = 56, coeff = 0.32) {
+  const abs = Math.min(max - 0.5, Math.abs(rendered));
+  return Math.sign(rendered) * ((max * abs) / (coeff * (max - abs)));
 }
 
 function dominantAxis(dx: number, dy: number): Axis | undefined {
@@ -741,19 +750,43 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
       animating.current = false;
       bounce.current?.cancel();
       const matrix = card ? new DOMMatrixReadOnly(getComputedStyle(card).transform) : undefined;
-      const liveX = matrix?.m41 ?? 0;
-      const liveY = matrix?.m42 ?? 0;
-      const liveDelta = interruptingReturn.axis === 'x' ? liveX : liveY;
-      const locked = Math.abs(liveDelta) >= TAP_SLOP;
       const touchPivot = interruptingReturn.touch?.pivot ?? computedPivot;
+      let liveX = matrix?.m41 ?? 0;
+      let liveY = matrix?.m42 ?? 0;
+      if (matrix && card instanceof HTMLElement && card.clientWidth && card.clientHeight) {
+        const ox = (touchPivot.x - 0.5) * card.clientWidth;
+        const oy = (touchPivot.y - 0.5) * card.clientHeight;
+        liveX = matrix.m41 - ox + (ox * matrix.a + oy * matrix.c);
+        liveY = matrix.m42 - oy + (ox * matrix.b + oy * matrix.d);
+      }
+      const liveDelta = interruptingReturn.axis === 'x' ? liveX : liveY;
+      const horizontalThreshold = Math.min(96, 0.24 * bounds.width);
+      const verticalThreshold = Math.min(84, 0.16 * bounds.height);
+      const locked = Math.abs(liveDelta) >= 2;
+      const cancelKnee = horizontalThreshold * 0.65;
+      const cancelingLive = interruptingReturn.axis === 'x' && (liveDelta >= 0 ? 'like' : 'dislike') === currentRating;
+      const baseRawX = locked && interruptingReturn.axis === 'x'
+        ? (cancelingLive && Math.abs(liveDelta) > cancelKnee
+          ? Math.sign(liveDelta) * (cancelKnee + (Math.abs(liveDelta) - cancelKnee) / 0.42)
+          : liveDelta)
+        : 0;
+      const atEdgeReturn = interruptingReturn.axis === 'y' && !interruptingReturn.preview.card;
+      const baseRawY = locked && interruptingReturn.axis === 'y'
+        ? (atEdgeReturn ? invertRubberBandEdge(liveDelta) : liveDelta)
+        : 0;
+      const baseCross = locked && interruptingReturn.axis === 'x' ? clamp(liveY, -42, 42) : 0;
       gesture.current = {
         pointer: event.pointerId,
-        x: event.clientX - (interruptingReturn.axis === 'x' ? liveDelta : 0),
-        y: event.clientY - (interruptingReturn.axis === 'y' ? liveDelta : 0),
+        x: event.clientX,
+        y: event.clientY,
+        baseRawX,
+        baseRawY,
+        baseCross,
+        caughtReturn: true,
         time: performance.now(),
-        horizontalThreshold: Math.min(96, 0.24 * bounds.width),
-        verticalThreshold: Math.min(84, 0.16 * bounds.height),
-        moved: locked,
+        horizontalThreshold,
+        verticalThreshold,
+        moved: Math.abs(liveDelta) >= TAP_SLOP,
         pivot: touchPivot,
         axis: locked ? interruptingReturn.axis : undefined,
         preview: locked ? interruptingReturn.preview.card : undefined,
@@ -763,7 +796,7 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
         event.currentTarget.setPointerCapture(event.pointerId);
         setMotion({
           phase: 'drag', axis: interruptingReturn.axis, delta: liveDelta,
-          touch: { cross: interruptingReturn.axis === 'x' ? clamp(liveY, -42, 42) : 0, pivot: touchPivot },
+          touch: { cross: baseCross, pivot: touchPivot },
           preview: interruptingReturn.preview,
         });
       } else {
@@ -782,26 +815,28 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
   function move(event: PointerEvent<HTMLElement>) {
     const active = gesture.current;
     if (!active || active.pointer !== event.pointerId) return;
-    const dx = event.clientX - active.x, dy = event.clientY - active.y;
-    const distance = Math.hypot(dx, dy);
+    const freshDx = event.clientX - active.x, freshDy = event.clientY - active.y;
+    const distance = Math.hypot(freshDx, freshDy);
     if (distance >= TAP_SLOP) active.moved = true;
     if (!active.axis && distance >= AXIS_LOCK_DISTANCE) {
-      active.axis = dominantAxis(dx, dy);
+      active.axis = dominantAxis(freshDx, freshDy);
       if (active.axis) event.currentTarget.setPointerCapture(event.pointerId);
     }
     if (!active.axis || animating.current || (active.afterSlide && active.axis === 'x')) return;
-    const offset = active.axis === 'y' && dy > 0 ? -1 : 1;
+    const rawDx = (active.baseRawX ?? 0) + freshDx;
+    const rawDy = (active.baseRawY ?? 0) + freshDy;
+    const offset = active.axis === 'y' && rawDy > 0 ? -1 : 1;
     if (!active.preview || active.previewOffset !== offset) active.preview = readyNeighbor(offset);
     active.previewOffset = offset;
     const atEdge = active.axis === 'y' && !active.preview;
-    let delta = active.axis === 'x' ? dx : dy;
-    const cancelingDrag = active.axis === 'x' && (dx >= 0 ? 'like' : 'dislike') === currentRating;
+    let delta = active.axis === 'x' ? rawDx : rawDy;
+    const cancelingDrag = active.axis === 'x' && (rawDx >= 0 ? 'like' : 'dislike') === currentRating;
     const cancelKnee = active.horizontalThreshold * 0.65;
-    if (cancelingDrag && Math.abs(dx) > cancelKnee) {
-      delta = Math.sign(dx) * (cancelKnee + (Math.abs(dx) - cancelKnee) * 0.42);
+    if (cancelingDrag && Math.abs(rawDx) > cancelKnee) {
+      delta = Math.sign(rawDx) * (cancelKnee + (Math.abs(rawDx) - cancelKnee) * 0.42);
     }
     setMotion({ phase: 'drag', axis: active.axis, delta: atEdge ? rubberBandEdge(delta) : delta,
-      touch: { cross: clamp(dy * 0.18, -42, 42), pivot: active.pivot },
+      touch: { cross: clamp((active.baseCross ?? 0) + freshDy * 0.18, -42, 42), pivot: active.pivot },
       preview: { card: active.preview, offset } });
   }
 
@@ -809,22 +844,44 @@ export const Feed = memo(function Feed({ items, vision, catalogReady, entryCard,
     const active = gesture.current;
     if (!active || active.pointer !== event.pointerId) return;
     gesture.current = undefined;
-    const dx = event.clientX - active.x, dy = event.clientY - active.y;
-    const horizontal = Math.abs(dx), vertical = Math.abs(dy);
-    suppressClick.current = cancelled || active.moved || Math.hypot(dx, dy) >= TAP_SLOP;
-    if (!cancelled && active.axis && active.axis === dominantAxis(dx, dy)) {
+    const freshDx = event.clientX - active.x, freshDy = event.clientY - active.y;
+    const freshDistance = Math.hypot(freshDx, freshDy);
+    const rawDx = (active.baseRawX ?? 0) + freshDx;
+    const rawDy = (active.baseRawY ?? 0) + freshDy;
+    const horizontal = Math.abs(rawDx), vertical = Math.abs(rawDy);
+    const freshHorizontal = Math.abs(freshDx), freshVertical = Math.abs(freshDy);
+    suppressClick.current = cancelled || active.moved || freshDistance >= TAP_SLOP;
+    if (active.caughtReturn && freshDistance < TAP_SLOP) {
+      returnCard();
+      return;
+    }
+    if (!cancelled && active.axis) {
       const duration = Math.max(1, performance.now() - active.time);
-      if (active.axis === 'x' && !active.afterSlide && (horizontal >= active.horizontalThreshold
-        || (horizontal >= 42 && duration < 260 && horizontal / duration >= 0.55))) {
-        rate(dx > 0 ? 'like' : 'dislike', active.preview);
-        return;
+      const axisValid = active.caughtReturn
+        ? Math.abs(active.axis === 'x' ? freshDx : freshDy) >= TAP_SLOP
+        : active.axis === dominantAxis(rawDx, rawDy);
+      if (axisValid && active.axis === 'x' && !active.afterSlide) {
+        const passedDistance = horizontal >= active.horizontalThreshold
+          && (!active.caughtReturn || (freshHorizontal >= TAP_SLOP && Math.sign(freshDx) === Math.sign(rawDx)));
+        const passedVelocity = freshHorizontal >= 42 && duration < 260 && freshHorizontal / duration >= 0.55
+          && dominantAxis(freshDx, freshDy) === 'x' && Math.sign(freshDx) === Math.sign(rawDx);
+        if (passedDistance || passedVelocity) {
+          rate(rawDx > 0 ? 'like' : 'dislike', active.preview);
+          return;
+        }
       }
-      if (active.axis === 'y' && (vertical >= active.verticalThreshold || (vertical >= 42 && duration < 240))) {
-        const offset = dy < 0 ? 1 : -1;
-        if (active.afterSlide && (animating.current || active.afterSlide !== currentKey)) {
-          queuedVertical.current = { key: active.afterSlide, offset };
-        } else step(offset, undefined, active.preview);
-        return;
+      if (axisValid && active.axis === 'y') {
+        const passedDistance = vertical >= active.verticalThreshold
+          && (!active.caughtReturn || (freshVertical >= TAP_SLOP && Math.sign(freshDy) === Math.sign(rawDy)));
+        const passedVelocity = freshVertical >= 42 && duration < 240
+          && dominantAxis(freshDx, freshDy) === 'y' && Math.sign(freshDy) === Math.sign(rawDy);
+        if (passedDistance || passedVelocity) {
+          const offset = rawDy < 0 ? 1 : -1;
+          if (active.afterSlide && (animating.current || active.afterSlide !== currentKey)) {
+            queuedVertical.current = { key: active.afterSlide, offset };
+          } else step(offset, undefined, active.preview);
+          return;
+        }
       }
     }
     returnCard();

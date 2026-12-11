@@ -17,7 +17,13 @@ export function warmPhoto(url: string) {
   if (warmRing.length > WARM_POOL_LIMIT) warmRing.shift();
 }
 
-function pulseHeart(icon: SVGSVGElement | null, positive: boolean) {
+export const MOTION_EASE = {
+  spring: 'cubic-bezier(.22, 1, .36, 1)',
+  outBack: 'cubic-bezier(.22, .88, .34, 1)',
+  micro: 'cubic-bezier(.2, 0, 0, 1)',
+} as const;
+
+export function pulseIcon(icon: Element | null | undefined, positive = true) {
   if (!icon || matchMedia('(prefers-reduced-motion: reduce)').matches || typeof icon.animate !== 'function') return;
   icon.getAnimations().forEach(animation => animation.cancel());
   if (positive) {
@@ -26,13 +32,13 @@ function pulseHeart(icon: SVGSVGElement | null, positive: boolean) {
       { transform: 'scale(1.24)', offset: 0.42 },
       { transform: 'scale(.95)', offset: 0.78 },
       { transform: 'scale(1)' },
-    ], { duration: 220, easing: 'cubic-bezier(.22, .88, .34, 1)' });
+    ], { duration: 220, easing: MOTION_EASE.outBack });
   } else {
     icon.animate([
       { transform: 'scale(1)' },
       { transform: 'scale(.84)', offset: 0.45 },
       { transform: 'scale(1)' },
-    ], { duration: 160, easing: 'cubic-bezier(.2, 0, 0, 1)' });
+    ], { duration: 160, easing: MOTION_EASE.micro });
   }
 }
 
@@ -47,12 +53,45 @@ export function IconSwap({ second, firstIcon, secondIcon }: {
 
 export function CountBadge({ count }: { count: number }) {
   const prevRef = useRef(count);
-  useEffect(() => { prevRef.current = count; }, [count]);
-  if (count <= 0) return null;
-  const prev = prevRef.current;
-  const trend = prev === 0 && count > 0 ? 'enter' : count > prev ? 'up' : count < prev ? 'down' : 'none';
-  return <span className="wish-count" aria-hidden="true" data-trend={trend !== 'none' ? trend : undefined}>
-    <span className="wish-count-value" key={count} data-trend={trend === 'up' || trend === 'down' ? trend : undefined}>{count}</span>
+  const [anim, setAnim] = useState<{ outgoing?: number; trend: 'enter' | 'up' | 'down' | 'exit'; token: number }>();
+  const tokenRef = useRef(0);
+
+  useLayoutEffect(() => {
+    const prev = prevRef.current;
+    if (prev === count) return;
+    prevRef.current = count;
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      setAnim(undefined);
+      return;
+    }
+    tokenRef.current += 1;
+    const token = tokenRef.current;
+    if (prev === 0 && count > 0) {
+      setAnim({ trend: 'enter', token });
+      const timer = window.setTimeout(() => setAnim(c => c?.token === token ? undefined : c), 180);
+      return () => window.clearTimeout(timer);
+    }
+    if (prev > 0 && count === 0) {
+      setAnim({ outgoing: prev, trend: 'exit', token });
+      const timer = window.setTimeout(() => setAnim(c => c?.token === token ? undefined : c), 130);
+      return () => window.clearTimeout(timer);
+    }
+    if (prev > 0 && count > 0) {
+      setAnim({ outgoing: prev, trend: count > prev ? 'up' : 'down', token });
+      const timer = window.setTimeout(() => setAnim(c => c?.token === token ? undefined : c), 175);
+      return () => window.clearTimeout(timer);
+    }
+  }, [count]);
+
+  const exitingValue = anim?.trend === 'exit' ? anim.outgoing : undefined;
+  if (count <= 0 && exitingValue === undefined) return null;
+  const exiting = count <= 0 && exitingValue !== undefined;
+  return <span className="wish-count" aria-hidden="true" data-trend={anim?.trend}>
+    <span className="wish-count-track" key={anim ? `${anim.token}-${count}` : 'rest'}
+      data-prev={!exiting && anim?.outgoing !== undefined ? String(anim.outgoing) : undefined}
+      data-exit={exiting ? String(exitingValue) : undefined}>
+      <span className="wish-count-value">{exiting ? '' : count}</span>
+    </span>
   </span>;
 }
 
@@ -74,7 +113,7 @@ export function BrowseHeader({ children, below, wishCount, wishActive, wishPulse
   const heartRef = useRef<SVGSVGElement>(null);
   const pulseRef = useRef(wishPulse);
   useEffect(() => {
-    if (wishPulse > pulseRef.current) pulseHeart(heartRef.current, true);
+    if (wishPulse > pulseRef.current) pulseIcon(heartRef.current, true);
     pulseRef.current = wishPulse;
   }, [wishPulse]);
   return <header className="site-header" data-scrolled={scrolled || undefined}>
@@ -83,7 +122,7 @@ export function BrowseHeader({ children, below, wishCount, wishActive, wishPulse
       <div className="header-tool">{children}</div>
       <button type="button" className="icon-button header-wish" aria-label="想做" aria-pressed={wishActive}
         aria-description={wishCount ? `已收藏 ${wishCount} 张` : undefined} title="想做"
-        onClick={() => { pulseHeart(heartRef.current, !wishActive); onWish(); }}>
+        onClick={() => { pulseIcon(heartRef.current, !wishActive); onWish(); }}>
         <Heart ref={heartRef} size={21} fill={wishActive ? 'currentColor' : 'none'} aria-hidden="true" />
         <CountBadge count={wishCount} />
       </button>
@@ -234,7 +273,7 @@ export function WishButton({ wished, locked = false, onClick, className = '', la
   const heartRef = useRef<SVGSVGElement>(null);
   const name = locked ? `馆主已将${target}加入想做` : `${wished ? '取消想做' : '加入想做'} · ${target}`;
   return <button type="button" className={`wish-button ${className}`} aria-pressed={wished}
-    aria-label={name} title={name} onClick={() => { pulseHeart(heartRef.current, !wished); onClick(); }}>
+    aria-label={name} title={name} onClick={() => { pulseIcon(heartRef.current, !wished); onClick(); }}>
     <Heart ref={heartRef} size={18} fill={wished ? 'currentColor' : 'none'} />
     {label && <span>{wished ? '已想做' : '想做'}</span>}
   </button>;
@@ -324,9 +363,24 @@ export function Arrow({ direction, onClick, disabled = false }: {
     aria-label={label} title={label} onClick={onClick} disabled={disabled}><Icon size={20} /></button>;
 }
 
-const DialogCloseContext = createContext<((afterClose?: () => void, via?: 'default' | 'edge') => void) | null>(null);
+const DialogCloseContext = createContext<((afterClose?: () => void, via?: 'default' | 'edge', edgeDragX?: number, edgeProgress?: number) => void) | null>(null);
 
-function spawnDialogExitGhost(dialog: HTMLDialogElement, inner: HTMLElement, className: string, via: 'default' | 'edge') {
+export function useDialogClose() {
+  return useContext(DialogCloseContext);
+}
+
+function dialogGhostKey(className: string) {
+  return className.trim().split(/\s+/).find(Boolean) || 'dialog';
+}
+
+function spawnDialogExitGhost(
+  dialog: HTMLDialogElement,
+  inner: HTMLElement,
+  className: string,
+  via: 'default' | 'edge',
+  edgeDragX = 0,
+  edgeProgress = 0,
+) {
   const rect = inner.getBoundingClientRect();
   if (!rect.width || !rect.height) return;
   const sources = [inner, ...Array.from(inner.querySelectorAll<HTMLElement>('*'))];
@@ -335,23 +389,50 @@ function spawnDialogExitGhost(dialog: HTMLDialogElement, inner: HTMLElement, cla
   const ghost = document.createElement('div');
   ghost.className = `dialog dialog-exit-ghost ${className}`.trim();
   ghost.dataset.closing = via;
+  ghost.dataset.ghostKey = dialogGhostKey(className);
   ghost.setAttribute('aria-hidden', 'true');
   ghost.inert = true;
-  const edgeX = dialog.style.getPropertyValue('--edge-drag-x');
-  if (edgeX) ghost.style.setProperty('--edge-drag-x', edgeX);
+  if (via === 'edge') {
+    ghost.style.setProperty('--edge-drag-x', `${edgeDragX}px`);
+    ghost.style.setProperty('--edge-drag-progress', `${edgeProgress}`);
+  }
+
+  for (const child of Array.from(dialog.children)) {
+    if (child === inner || !(child instanceof HTMLElement)) continue;
+    if (child.classList.contains('toast-region')) continue;
+    const chrome = child.matches('.close-button') ? child : child.querySelector<HTMLElement>('.close-button');
+    if (chrome) {
+      const chromeRect = chrome.getBoundingClientRect();
+      if (chromeRect.width && chromeRect.height) {
+        const chromeClone = chrome.cloneNode(true) as HTMLElement;
+        chromeClone.classList.add('dialog-exit-chrome');
+        chromeClone.removeAttribute('id');
+        chromeClone.querySelectorAll('[id]').forEach(el => el.removeAttribute('id'));
+        chromeClone.style.position = 'fixed';
+        chromeClone.style.left = `${chromeRect.left}px`;
+        chromeClone.style.top = `${chromeRect.top}px`;
+        chromeClone.style.width = `${chromeRect.width}px`;
+        chromeClone.style.height = `${chromeRect.height}px`;
+        chromeClone.style.margin = '0';
+        ghost.append(chromeClone);
+      }
+    }
+  }
 
   const innerClone = inner.cloneNode(true) as HTMLElement;
   innerClone.removeAttribute('id');
   innerClone.querySelectorAll('[id]').forEach(el => el.removeAttribute('id'));
   innerClone.style.position = 'fixed';
-  innerClone.style.left = `${rect.left}px`;
+  innerClone.style.left = `${rect.left - edgeDragX}px`;
   innerClone.style.top = `${rect.top}px`;
   innerClone.style.width = `${rect.width}px`;
   innerClone.style.height = `${rect.height}px`;
   innerClone.style.margin = '0';
 
   ghost.append(innerClone);
-  document.body.append(ghost);
+  const openModals = Array.from(document.querySelectorAll<HTMLDialogElement>('dialog[open]')).filter(item => item !== dialog);
+  const host = openModals.at(-1) ?? document.body;
+  host.append(ghost);
 
   const targets = [innerClone, ...Array.from(innerClone.querySelectorAll<HTMLElement>('*'))];
   targets.forEach((el, index) => {
@@ -377,103 +458,171 @@ function spawnDialogExitGhost(dialog: HTMLDialogElement, inner: HTMLElement, cla
 
 function EdgeBack({ onBack }: { onBack: () => void }) {
   const requestClose = useContext(DialogCloseContext);
+  const returnAnim = useRef<Animation>(undefined);
   const swipe = useRef<{
-    pointer: number; x: number; y: number; time: number; horizontal?: boolean;
-    dialog: HTMLDialogElement | null; inner: HTMLElement | null;
+    pointer: number; x: number; y: number; lastX: number; lastY: number; baseX: number; dragX: number;
+    time: number; horizontal?: boolean; dialog: HTMLDialogElement | null; inner: HTMLElement | null;
   }>(undefined);
 
-  function finish(clientX: number, clientY: number, cancelled = false) {
+  function finish(cancelled = false) {
     const start = swipe.current;
     if (!start) return;
     swipe.current = undefined;
     const { dialog, inner } = start;
-    const dx = Math.max(0, clientX - start.x);
-    const dy = Math.abs(clientY - start.y);
+    const freshDx = start.lastX - start.x;
+    const dy = Math.abs(start.lastY - start.y);
+    const dragX = Math.max(0, start.dragX);
     const duration = Math.max(1, performance.now() - start.time);
+    const progress = Math.min(1, dragX / Math.max(1, window.innerWidth));
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
     const shouldClose = !cancelled && start.horizontal
-      && (dx >= 64 || (dx >= 32 && dx / duration >= 0.45)) && dx >= dy * 1.35;
-    if (dialog) {
-      delete dialog.dataset.draggingBack;
-      dialog.style.removeProperty('--edge-drag-progress');
-    }
+      && ((dragX >= 64 && freshDx >= -6) || (freshDx >= 32 && freshDx / duration >= 0.45))
+      && Math.max(dragX, freshDx) >= dy * 1.35;
+    if (dialog) dialog.dataset.entered = 'true';
     if (shouldClose) {
-      if (requestClose) requestClose(onBack, 'edge');
+      if (requestClose) requestClose(onBack, 'edge', reduced ? 0 : dragX, reduced ? 0 : progress);
       else onBack();
+      if (dialog?.isConnected) {
+        delete dialog.dataset.draggingBack;
+        dialog.style.removeProperty('--edge-drag-x');
+        dialog.style.removeProperty('--edge-drag-progress');
+      }
       return;
     }
-    if (dialog) dialog.style.removeProperty('--edge-drag-x');
-    if (start.horizontal && dx > 0 && inner && !matchMedia('(prefers-reduced-motion: reduce)').matches && typeof inner.animate === 'function') {
-      inner.animate([
-        { transform: `translate3d(${dx}px, 0, 0)` },
+    if (start.horizontal && dragX > 0 && inner && !reduced && typeof inner.animate === 'function') {
+      if (dialog) dialog.dataset.returningBack = 'true';
+      if (dialog) {
+        delete dialog.dataset.draggingBack;
+        dialog.style.removeProperty('--edge-drag-x');
+        dialog.style.removeProperty('--edge-drag-progress');
+      }
+      returnAnim.current?.cancel();
+      const anim = inner.animate([
+        { transform: `translate3d(${dragX}px, 0, 0)` },
         { transform: 'translate3d(0, 0, 0)' },
-      ], { duration: 180, easing: 'cubic-bezier(.22, 1, .36, 1)' });
+      ], { duration: 180, easing: MOTION_EASE.spring });
+      returnAnim.current = anim;
+      const clearReturn = () => {
+        if (returnAnim.current === anim) returnAnim.current = undefined;
+        if (dialog?.isConnected) delete dialog.dataset.returningBack;
+      };
+      anim.onfinish = clearReturn;
+      anim.oncancel = clearReturn;
+    } else if (dialog) {
+      delete dialog.dataset.draggingBack;
+      dialog.style.removeProperty('--edge-drag-x');
+      dialog.style.removeProperty('--edge-drag-progress');
     }
   }
 
   return <div className="dialog-back-edge" aria-hidden="true"
     onPointerDown={event => {
       if (event.pointerType !== 'touch' || !event.isPrimary) return;
+      const dialog = event.currentTarget.closest('dialog');
+      const inner = event.currentTarget.parentElement;
+      const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+      let baseX = 0;
+      if (returnAnim.current && inner) {
+        baseX = Math.max(0, new DOMMatrixReadOnly(getComputedStyle(inner).transform).m41);
+        returnAnim.current.cancel();
+        returnAnim.current = undefined;
+        if (dialog) delete dialog.dataset.returningBack;
+      }
       swipe.current = {
-        pointer: event.pointerId, x: event.clientX, y: event.clientY, time: performance.now(),
-        dialog: event.currentTarget.closest('dialog'), inner: event.currentTarget.parentElement,
+        pointer: event.pointerId, x: event.clientX, y: event.clientY,
+        lastX: event.clientX, lastY: event.clientY, baseX, dragX: baseX,
+        time: performance.now(), horizontal: baseX > 2 ? true : undefined, dialog, inner,
       };
+      if (baseX > 2 && dialog && !reduced) {
+        dialog.dataset.entered = 'true';
+        dialog.dataset.draggingBack = 'true';
+        dialog.style.setProperty('--edge-drag-x', `${baseX}px`);
+        dialog.style.setProperty('--edge-drag-progress', `${Math.min(1, baseX / Math.max(1, window.innerWidth))}`);
+      }
       event.currentTarget.setPointerCapture(event.pointerId);
     }}
     onPointerMove={event => {
       const start = swipe.current;
       if (!start || start.pointer !== event.pointerId) return;
+      start.lastX = event.clientX;
+      start.lastY = event.clientY;
       const dx = event.clientX - start.x;
       const dy = Math.abs(event.clientY - start.y);
       if (start.horizontal === undefined) {
         if (dx >= 18 && dx >= dy * 1.35) start.horizontal = true;
         else if (dy >= 18 && dy >= Math.abs(dx) * 1.35) start.horizontal = false;
       }
-      if (start.horizontal && start.dialog) {
-        const dragX = Math.max(0, dx);
-        start.dialog.dataset.draggingBack = 'true';
-        start.dialog.style.setProperty('--edge-drag-x', `${dragX}px`);
-        start.dialog.style.setProperty('--edge-drag-progress', `${Math.min(1, dragX / Math.max(1, window.innerWidth))}`);
+      if (start.horizontal) {
+        const dragX = Math.max(0, start.baseX + dx);
+        start.dragX = dragX;
+        if (start.dialog && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+          start.dialog.dataset.entered = 'true';
+          start.dialog.dataset.draggingBack = 'true';
+          start.dialog.style.setProperty('--edge-drag-x', `${dragX}px`);
+          start.dialog.style.setProperty('--edge-drag-progress', `${Math.min(1, dragX / Math.max(1, window.innerWidth))}`);
+        }
       }
     }}
     onPointerUp={event => {
-      if (swipe.current?.pointer === event.pointerId) finish(event.clientX, event.clientY);
+      const start = swipe.current;
+      if (!start || start.pointer !== event.pointerId) return;
+      start.lastX = event.clientX;
+      start.lastY = event.clientY;
+      if (start.horizontal) start.dragX = Math.max(0, start.baseX + (event.clientX - start.x));
+      finish(false);
     }}
     onPointerCancel={event => {
-      if (swipe.current?.pointer === event.pointerId) finish(event.clientX, event.clientY, true);
+      const start = swipe.current;
+      if (!start || start.pointer !== event.pointerId) return;
+      start.lastX = event.clientX;
+      start.lastY = event.clientY;
+      if (start.horizontal) start.dragX = Math.max(0, start.baseX + (event.clientX - start.x));
+      finish(true);
     }}
     onLostPointerCapture={event => {
-      if (swipe.current?.pointer === event.pointerId) finish(swipe.current.x, swipe.current.y, true);
+      if (swipe.current?.pointer === event.pointerId) finish(true);
     }} />;
 }
 
 export function Dialog({ title, onClose, onEdgeBack, onEnterEnd, canDismiss, top, className = '', children }: {
   title: string; onClose: () => void; onEdgeBack?: () => void; onEnterEnd?: () => void;
-  canDismiss?: () => boolean; top?: ReactNode; className?: string; children: ReactNode;
+  canDismiss?: (source: 'dismiss' | 'explicit') => boolean; top?: ReactNode; className?: string; children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const innerRef = useRef<HTMLDivElement>(null);
-  const latest = useRef({ onClose, canDismiss, className });
-  latest.current = { onClose, canDismiss, className };
+  const latest = useRef({ onClose, canDismiss, className, onEnterEnd });
+  latest.current = { onClose, canDismiss, className, onEnterEnd };
 
   useEffect(() => {
-    document.querySelectorAll('.dialog-exit-ghost').forEach(node => node.remove());
+    const ghostKey = dialogGhostKey(latest.current.className);
+    document.querySelectorAll<HTMLElement>('.dialog-exit-ghost').forEach(node => {
+      if (node.dataset.ghostKey === ghostKey) node.remove();
+    });
     const dialog = ref.current;
     const opener = document.activeElement;
     dialog?.showModal();
+    if (dialog && matchMedia('(prefers-reduced-motion: reduce)').matches) dialog.dataset.entered = 'true';
+    const enterTimer = window.setTimeout(() => {
+      if (dialog?.isConnected) dialog.dataset.entered = 'true';
+    }, 280);
     return () => {
+      window.clearTimeout(enterTimer);
       dialog?.close();
       if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
     };
   }, []);
 
-  function requestClose(afterClose?: () => void, via: 'default' | 'edge' = 'default') {
-    if (!afterClose && latest.current.canDismiss && !latest.current.canDismiss()) {
-      latest.current.onClose();
-      return;
-    }
+  function requestClose(
+    afterClose?: () => void,
+    via: 'default' | 'edge' = 'default',
+    edgeDragX = 0,
+    edgeProgress = 0,
+  ) {
+    const source = afterClose ? 'explicit' : 'dismiss';
+    if (latest.current.canDismiss && !latest.current.canDismiss(source)) return;
     const done = afterClose ?? latest.current.onClose;
     if (!matchMedia('(prefers-reduced-motion: reduce)').matches && ref.current && innerRef.current) {
-      spawnDialogExitGhost(ref.current, innerRef.current, latest.current.className, via);
+      spawnDialogExitGhost(ref.current, innerRef.current, latest.current.className, via, edgeDragX, edgeProgress);
     }
     done();
   }
@@ -483,9 +632,11 @@ export function Dialog({ title, onClose, onEdgeBack, onEnterEnd, canDismiss, top
       onClick={event => { if (event.target === event.currentTarget) requestClose(); }}
       onCancel={event => { event.preventDefault(); requestClose(); }}>
       {top}
-      <div ref={innerRef} className="dialog-inner" onAnimationEnd={onEnterEnd && (event => {
-        if (event.target === event.currentTarget) onEnterEnd();
-      })}>{children}{onEdgeBack && <EdgeBack onBack={onEdgeBack} />}</div>
+      <div ref={innerRef} className="dialog-inner" onAnimationEnd={event => {
+        if (event.target !== event.currentTarget) return;
+        if (ref.current) ref.current.dataset.entered = 'true';
+        latest.current.onEnterEnd?.();
+      }}>{children}{onEdgeBack && <EdgeBack onBack={onEdgeBack} />}</div>
     </dialog>
   </DialogCloseContext.Provider>;
 }

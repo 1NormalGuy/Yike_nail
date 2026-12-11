@@ -67,8 +67,10 @@
   --dur-press: 110ms;
   --dur-exit: 140ms;
   --dur-micro: 160ms;
+  --dur-settle: 180ms;
   --dur-enter: 220ms;
   --dur-spatial: 280ms;
+  --dur-spin: 340ms;
   --dur-ambient: 420ms;
   --press-scale: .96;
   --press-scale-icon: .95;
@@ -199,6 +201,26 @@ button:disabled { cursor: default; opacity: .45; }
   font-size: 10px; line-height: 1; font-variant-numeric: tabular-nums;
   pointer-events: none;
 }
+.wish-count[data-trend="enter"] { animation: badge-enter 180ms var(--ease-out-back); }
+.wish-count[data-trend="exit"] { animation: badge-exit 130ms var(--ease-exit) forwards; }
+.wish-count-track {
+  position: relative; display: grid; place-items: center; min-width: 1ch; height: 12px; overflow: clip;
+}
+.wish-count-track::before {
+  position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none;
+}
+.wish-count-track[data-prev]::before { content: attr(data-prev); }
+.wish-count-track[data-exit]::before { content: attr(data-exit); }
+.wish-count[data-trend="up"] .wish-count-track[data-prev]::before { animation: count-out-up 170ms var(--ease-spring) forwards; }
+.wish-count[data-trend="up"] .wish-count-value { animation: count-in-up 170ms var(--ease-spring); }
+.wish-count[data-trend="down"] .wish-count-track[data-prev]::before { animation: count-out-down 170ms var(--ease-spring) forwards; }
+.wish-count[data-trend="down"] .wish-count-value { animation: count-in-down 170ms var(--ease-spring); }
+@keyframes badge-enter { from { opacity: 0; transform: scale(.55); } to { opacity: 1; transform: none; } }
+@keyframes badge-exit { from { opacity: 1; transform: none; } to { opacity: 0; transform: scale(.55); } }
+@keyframes count-in-up { from { opacity: 0; transform: translate3d(0, 100%, 0); } to { opacity: 1; transform: none; } }
+@keyframes count-out-up { from { opacity: 1; transform: none; } to { opacity: 0; transform: translate3d(0, -100%, 0); } }
+@keyframes count-in-down { from { opacity: 0; transform: translate3d(0, -100%, 0); } to { opacity: 1; transform: none; } }
+@keyframes count-out-down { from { opacity: 1; transform: none; } to { opacity: 0; transform: translate3d(0, 100%, 0); } }
 
 .icon-swap { position: relative; display: inline-grid; place-items: center; }
 .icon-swap-item {
@@ -291,7 +313,7 @@ html:not(:has(dialog[open])) .site-header { view-transition-name: site-header; }
   transition: background-color 260ms var(--ease-spring), border-color 260ms var(--ease-spring), transform var(--dur-press) var(--ease-micro);
 }
 .dock-shuffle { flex: 0 0 48px; width: 48px; height: 48px; color: var(--ink-secondary); }
-.dock-shuffle-rotor { display: inline-grid; place-items: center; transition: transform 340ms var(--ease-spring); }
+.dock-shuffle-rotor { display: inline-grid; place-items: center; transition: transform var(--dur-spin) var(--ease-spring); }
 .mode-dock-thumb {
   position: absolute; inset: 4px auto 4px 4px; width: calc(50% - 6px);
   border-radius: var(--radius-full); background-color: var(--accent-rose-soft);
@@ -398,7 +420,7 @@ html:not(:has(dialog[open])) .site-header { view-transition-name: site-header; }
 .masonry-item { grid-row-end: span calc(var(--card-height) + var(--row-spacing)); min-width: 0; }
 .nail-card {
   position: relative; border-radius: var(--radius-md); background: var(--bg-surface); box-shadow: var(--shadow);
-  border: 1px solid var(--line); transition: transform 240ms var(--ease-spring), box-shadow 240ms var(--ease-spring);
+  border: 1px solid var(--line); transition: transform var(--dur-enter) var(--ease-spring);
 }
 @media (hover: hover) { .nail-card:hover { transform: translateY(-3px); box-shadow: var(--shadow-raised); } }
 .nail-card:focus-within { box-shadow: 0 0 0 2px var(--accent-rose); }
@@ -475,12 +497,22 @@ html:not(:has(dialog[open])) .site-header { view-transition-name: site-header; }
   width: 100%; height: 100%; max-width: none; max-height: none; margin: 0;
   pointer-events: none;
   background: var(--backdrop-scrim);
+  backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);
   animation: backdrop-out var(--dur-exit) var(--ease-exit) forwards;
 }
-.dialog.dialog-exit-ghost.filter-dialog[data-closing] { background: var(--backdrop-sheet); }
+.dialog.dialog-exit-ghost[data-closing="edge"] {
+  animation-name: backdrop-edge-out;
+  animation-duration: 150ms;
+}
+.dialog.dialog-exit-ghost.filter-dialog[data-closing] {
+  background: var(--backdrop-sheet);
+  backdrop-filter: none; -webkit-backdrop-filter: none;
+}
 .dialog-exit-ghost .dialog-inner { animation: dialog-out var(--dur-exit) var(--ease-exit) forwards; }
+.dialog-exit-ghost .dialog-exit-chrome { animation: dialog-chrome-out var(--dur-exit) var(--ease-exit) forwards; }
 .dialog-exit-ghost.filter-dialog:not([data-closing="edge"]) .dialog-inner { animation: filter-out var(--dur-exit) var(--ease-exit) forwards; }
 .dialog-exit-ghost[data-closing="edge"] .dialog-inner { animation: dialog-edge-out 150ms var(--ease-exit) forwards; }
+.dialog[data-entered] .dialog-inner, .dialog[data-entered]::backdrop { animation: none; }
 .dialog[data-dragging-back] .dialog-inner {
   animation: none !important; transition: none !important;
   transform: translate3d(var(--edge-drag-x, 0px), 0, 0);
@@ -492,6 +524,8 @@ html:not(:has(dialog[open])) .site-header { view-transition-name: site-header; }
 }
 @keyframes backdrop-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes backdrop-out { from { opacity: 1; } to { opacity: 0; } }
+@keyframes backdrop-edge-out { from { opacity: calc(1 - var(--edge-drag-progress, 0) * .72); } to { opacity: 0; } }
+@keyframes dialog-chrome-out { from { opacity: calc(1 - var(--edge-drag-progress, 0)); } to { opacity: 0; } }
 @keyframes dialog-in { from { opacity: 0; transform: translate3d(0, 10px, 0) scale(.975); } to { opacity: 1; transform: none; } }
 @keyframes dialog-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translate3d(0, 6px, 0) scale(.98); } }
 @keyframes dialog-edge-out { from { transform: translate3d(var(--edge-drag-x, 0px), 0, 0); opacity: 1; } to { transform: translate3d(100%, 0, 0); opacity: 0; } }
@@ -588,6 +622,7 @@ html:not(:has(dialog[open])) .site-header { view-transition-name: site-header; }
 .detail-palette { flex-basis: 100%; margin-top: 4px; }
 .note-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.7; }
 .detail-note { flex-basis: 100%; min-width: 0; }
+.detail-note-preview[data-long="true"] { position: relative; overflow: hidden; }
 .detail-note-preview[data-expanded="false"] { max-height: 5.1em; overflow: hidden; }
 .detail-image-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .detail-image-tools .text-button { margin-inline-start: auto; font-size: 13px; }
@@ -603,11 +638,14 @@ html:not(:has(dialog[open])) .site-header { view-transition-name: site-header; }
 }
 .toast { border-radius: var(--radius-full); padding: 10px 18px; text-align: center; animation: toast-bottom-in 180ms var(--ease-spring); }
 .gallery-toast[data-in-browse] .toast { animation: toast-browse-in 180ms var(--ease-spring); }
-.toast[data-leaving="true"] { animation: toast-out 130ms var(--ease-exit) forwards; pointer-events: none; }
 @keyframes toast-browse-in { from { opacity: 0; transform: translate3d(0, 6px, 0) scale(.97); } to { opacity: 1; transform: none; } }
 @keyframes toast-bottom-in { from { opacity: 0; transform: translate3d(0, 8px, 0) scale(.97); } to { opacity: 1; transform: none; } }
 @keyframes toast-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: scale(.97); } }
 .toast:has(.toast-action) { display: flex; align-items: center; gap: 12px; padding: 2px 5px 2px 15px; pointer-events: auto; }
+.toast[data-leaving="true"], .gallery-toast[data-in-browse] .toast[data-leaving="true"] {
+  animation: toast-out 130ms var(--ease-exit) forwards; pointer-events: none;
+}
+.toast[data-leaving="true"] .toast-action { pointer-events: none; }
 .toast-action { min-width: 44px; min-height: 44px; padding-inline: 9px; border-radius: var(--radius-full); background: var(--accent-rose-soft); color: var(--accent-rose-ink); font-weight: 700; }
 body:has(.feed-home[data-interacting]) .gallery-toast[data-in-browse] { opacity: 0; }
 body:has(.feed-home[data-interacting]) .gallery-toast[data-in-browse] :is(.toast, .toast-action) { pointer-events: none; }
@@ -824,14 +862,19 @@ body:has(.feed-home[data-interacting]) .gallery-toast[data-in-browse] :is(.toast
   .filter-dialog { width: 100%; max-width: none; margin: auto 0 0; }
   .filter-dialog .dialog-inner { border-radius: var(--radius-lg) var(--radius-lg) 0 0; padding-bottom: max(16px, env(safe-area-inset-bottom)); }
   /* Keep only the full-screen album visible behind Safari chrome. */
-  body:has(.detail-dialog[open]:not([data-dragging-back])) .feed-home { visibility: hidden; }
+  body:has(.detail-dialog[open]:not([data-dragging-back]):not([data-returning-back])) .feed-home { visibility: hidden; }
   .detail-dialog { position: fixed; inset: 0; width: 100%; height: 100%; max-height: none; border-radius: 0; background: var(--bg-canvas); }
   .detail-dialog::backdrop { backdrop-filter: none; -webkit-backdrop-filter: none; background: var(--bg-canvas); }
   .detail-dialog .dialog-inner { height: 100%; max-height: none; padding-bottom: env(safe-area-inset-bottom); animation: sheet-in 240ms var(--ease-spring); border-radius: 0; }
-  .detail-dialog[data-dragging-back] { background: transparent; }
-  .detail-dialog[data-dragging-back]::backdrop { background: var(--backdrop-sheet); }
+  .detail-dialog[data-dragging-back], .detail-dialog[data-returning-back] { background: transparent; }
+  .detail-dialog[data-dragging-back]::backdrop, .detail-dialog[data-returning-back]::backdrop { background: var(--backdrop-sheet); }
+  .detail-dialog[data-returning-back]::backdrop { transition: opacity 180ms var(--ease-spring); opacity: 1; }
   .detail-dialog[data-dragging-back] > :is(.detail-dismiss, .detail-status-bar-veil) { opacity: calc(1 - var(--edge-drag-progress, 0)); }
-  .dialog.dialog-exit-ghost.detail-dialog[data-closing] { background: var(--backdrop-sheet); }
+  .detail-dialog[data-returning-back] > :is(.detail-dismiss, .detail-status-bar-veil) { transition: opacity 180ms var(--ease-spring); opacity: 1; }
+  .dialog.dialog-exit-ghost.detail-dialog[data-closing] {
+    background: var(--backdrop-sheet);
+    backdrop-filter: none; -webkit-backdrop-filter: none;
+  }
   .dialog-exit-ghost.detail-dialog:not([data-closing="edge"]) .dialog-inner { animation: sheet-out var(--dur-exit) var(--ease-exit) forwards; }
   .detail-opening .dialog-inner { will-change: transform, opacity; }
   .detail-carousel { contain: layout style paint; }
@@ -871,14 +914,15 @@ body:has(.feed-home[data-interacting]) .gallery-toast[data-in-browse] :is(.toast
   *, *::before, *::after { scroll-behavior: auto !important; }
   .stage-entering :is(.swipe-stage, .gallery-shell), .skeleton-card, .filter-dialog .dialog-inner,
   .filter-options > *, .dialog::backdrop, .dialog-inner, .dialog-exit-ghost, .dialog-exit-ghost .dialog-inner,
-  .swipe-rating, .swipe-edge-message, .taste-confirm { animation: none; }
+  .swipe-rating, .swipe-edge-message, .taste-confirm, .wish-count, .wish-count-track::before, .wish-count-value { animation: none; }
+  .button, .icon-button, .wish-button, .text-button, .thumb,
   .mode-dock, .mode-dock-thumb, .mode-dock button, .mode-dock button svg, .mode-dock-scrim, .dock-shuffle,
   .dock-shuffle-rotor, .icon-swap-item, .filter-groups-thumb, .filter-groups button, .photo img,
   .feed-home, .taste-chip, .taste-progress span, .header-wish, .gallery-tool, .gallery-search, .gallery-search-form,
   .site-header, .swipe-stamp, .swipe-media .swipe-image-count { transition: none; }
   .mode-dock button:active, .header-wish:active, .taste-toggle:active:not(:disabled) .taste-chip,
-  .gallery-tool:active:not(:disabled) { transform: none; }
-  .nail-card, .nail-card:hover { transform: none; transition-property: box-shadow; }
+  .gallery-tool:active:not(:disabled), :is(.button, .icon-button, .wish-button, .text-button, .thumb):active:not(:disabled) { transform: none; }
+  .nail-card, .nail-card:hover { transform: none; transition: none; }
   .detail-dialog .dialog-inner { animation: none; }
   .swipe-stack[data-sliding] .swipe-card { transition: none; }
   .swipe-card[data-position="0"] { transform: none !important; }

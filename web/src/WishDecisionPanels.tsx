@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } fr
 import { Crown, Download, RotateCw, Share2 } from 'lucide-react';
 import { photoAsset } from './data';
 import { canvasImage, canShareImageFile, downloadFile, shareImageFile } from './exportFile';
-import { CloseButton, Dialog, Photo } from './ui';
+import { CloseButton, Dialog, Photo, useDialogClose } from './ui';
 import { useWishPriority, type WishPhoto } from './WishDecisions';
 import './wishDecisionPanels.css';
 
@@ -19,38 +19,40 @@ function drawEntrants(photos: WishPhoto[], full = false) {
 const centered = { x: 50, y: 50 };
 const clampOrigin = (percent: number) => Math.max(0, Math.min(100, percent));
 
-export function WishTournament({ photos, onClose, onPin }: { photos: WishPhoto[]; onClose: () => void; onPin: (photo: WishPhoto) => void }) {
-  const [entrants, setEntrants] = useState(() => drawEntrants(photos));
-  const [leader, setLeader] = useState(entrants[0]);
-  const [round, setRound] = useState(1);
+function useComparisonZoom() {
   const [zoom, setZoom] = useState(1);
   const [origin, setOrigin] = useState(centered);
   const [panning, setPanning] = useState(false);
   const drag = useRef<{ id: number; x: number; y: number; origin: typeof centered }>(undefined);
-  const resultButton = useRef<HTMLButtonElement>(null);
-  const challenger = entrants[round];
+  const originResetTimer = useRef<number | undefined>(undefined);
 
-  useEffect(() => { if (!challenger) resultButton.current?.focus({ preventScroll: true }); }, [challenger]);
+  useEffect(() => () => window.clearTimeout(originResetTimer.current), []);
 
-  function restart(full = false) {
-    const next = drawEntrants(photos, full);
+  function resetImmediate() {
+    window.clearTimeout(originResetTimer.current);
+    originResetTimer.current = undefined;
     drag.current = undefined;
     setPanning(false);
     setOrigin(centered);
     setZoom(1);
-    setEntrants(next);
-    setLeader(next[0]);
-    setRound(1);
   }
 
-  function select(photo: WishPhoto) {
-    drag.current = undefined;
-    setPanning(false);
-    setOrigin(centered);
-    setZoom(1);
-    setLeader(photo);
-    setRound(round + 1);
-    if (round === entrants.length - 1) onPin(photo);
+  function changeZoom(next: number) {
+    window.clearTimeout(originResetTimer.current);
+    originResetTimer.current = undefined;
+    setZoom(next);
+    if (next <= 1) {
+      drag.current = undefined;
+      setPanning(false);
+      if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        setOrigin(centered);
+      } else {
+        originResetTimer.current = window.setTimeout(() => {
+          originResetTimer.current = undefined;
+          setOrigin(centered);
+        }, 170);
+      }
+    }
   }
 
   function beginPan(event: PointerEvent<HTMLDivElement>) {
@@ -70,9 +72,44 @@ export function WishTournament({ photos, onClose, onPin }: { photos: WishPhoto[]
     });
   }
 
-  function endPan() {
+  function endPan(event: PointerEvent<HTMLDivElement>) {
+    if (drag.current?.id !== event.pointerId) return;
     drag.current = undefined;
     setPanning(false);
+  }
+
+  return { zoom, origin, panning, resetImmediate, changeZoom, beginPan, pan, endPan };
+}
+
+function TournamentFinishButton({ resultRef, onClose }: { resultRef: React.RefObject<HTMLButtonElement | null>; onClose: () => void }) {
+  const requestClose = useDialogClose();
+  return <button type="button" className="button primary" ref={resultRef}
+    onClick={() => requestClose ? requestClose(onClose) : onClose()}>完成</button>;
+}
+
+export function WishTournament({ photos, onClose, onPin }: { photos: WishPhoto[]; onClose: () => void; onPin: (photo: WishPhoto) => void }) {
+  const [entrants, setEntrants] = useState(() => drawEntrants(photos));
+  const [leader, setLeader] = useState(entrants[0]);
+  const [round, setRound] = useState(1);
+  const { zoom, origin, panning, resetImmediate, changeZoom, beginPan, pan, endPan } = useComparisonZoom();
+  const resultButton = useRef<HTMLButtonElement>(null);
+  const challenger = entrants[round];
+
+  useEffect(() => { if (!challenger) resultButton.current?.focus({ preventScroll: true }); }, [challenger]);
+
+  function restart(full = false) {
+    const next = drawEntrants(photos, full);
+    resetImmediate();
+    setEntrants(next);
+    setLeader(next[0]);
+    setRound(1);
+  }
+
+  function select(photo: WishPhoto) {
+    resetImmediate();
+    setLeader(photo);
+    setRound(round + 1);
+    if (round === entrants.length - 1) onPin(photo);
   }
 
   return <Dialog title="30 秒二选一" className="wish-compare-dialog" onClose={onClose} onEdgeBack={onClose}>
@@ -103,11 +140,7 @@ export function WishTournament({ photos, onClose, onPin }: { photos: WishPhoto[]
       <label className="wish-zoom-control">
         <span>同步放大</span>
         <input type="range" min="1" max="3" step="0.25" value={zoom} aria-label="同步放大两张图"
-          onChange={event => {
-            const next = Number(event.target.value);
-            setZoom(next);
-            if (next <= 1) setOrigin(centered);
-          }} />
+          onChange={event => changeZoom(Number(event.target.value))} />
         <output className="mono">{zoom}×</output>
       </label>
     </> : <div className="wish-comparison-result">
@@ -115,7 +148,7 @@ export function WishTournament({ photos, onClose, onPin }: { photos: WishPhoto[]
       <Photo image={leader.image} alt={leader.nail.title} eager />
       <h3>{leader.nail.title}</h3>
       <div className="wish-result-actions">
-        <button type="button" className="button primary" ref={resultButton} onClick={onClose}>完成</button>
+        <TournamentFinishButton resultRef={resultButton} onClose={onClose} />
         <button type="button" className="button" onClick={() => restart(false)}><RotateCw size={15} aria-hidden="true" />再来一轮</button>
         {photos.length > 5 && entrants.length < photos.length && <button type="button" className="button" onClick={() => restart(true)}>
           全库决选（{photos.length} 张）
@@ -221,12 +254,9 @@ export function WishPairCompare({ photos, onClose, onPin }: {
     const second = photos.find(item => item.key !== first.key) ?? photos[1];
     return [first.key, second.key];
   });
-  const [zoom, setZoom] = useState(1);
-  const [origin, setOrigin] = useState(centered);
-  const [panning, setPanning] = useState(false);
+  const { zoom, origin, panning, changeZoom, beginPan, pan, endPan } = useComparisonZoom();
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState('');
-  const drag = useRef<{ id: number; x: number; y: number; origin: typeof centered }>(undefined);
 
   const first = photos.find(item => item.key === pairKeys[0]) ?? photos[0];
   const second = photos.find(item => item.key === pairKeys[1] && item.key !== first.key)
@@ -239,28 +269,6 @@ export function WishPairCompare({ photos, onClose, onPin }: {
       if (slot === 0) return key === current[1] ? [current[1], current[0]] : [key, current[1]];
       return key === current[0] ? [current[1], current[0]] : [current[0], key];
     });
-  }
-
-  function beginPan(event: PointerEvent<HTMLDivElement>) {
-    if (zoom === 1 || !event.isPrimary || event.button !== 0) return;
-    drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY, origin };
-    setPanning(true);
-    event.currentTarget.setPointerCapture(event.pointerId);
-  }
-
-  function pan(event: PointerEvent<HTMLDivElement>) {
-    const start = drag.current;
-    if (!start || start.id !== event.pointerId || zoom === 1) return;
-    const { width, height } = event.currentTarget.getBoundingClientRect();
-    setOrigin({
-      x: clampOrigin(start.origin.x - (event.clientX - start.x) / (width * (zoom - 1)) * 100),
-      y: clampOrigin(start.origin.y - (event.clientY - start.y) / (height * (zoom - 1)) * 100),
-    });
-  }
-
-  function endPan() {
-    drag.current = undefined;
-    setPanning(false);
   }
 
   async function exportPoll(share = false) {
@@ -322,11 +330,7 @@ export function WishPairCompare({ photos, onClose, onPin }: {
       <label className="wish-zoom-control">
         <span>同步放大</span>
         <input type="range" min="1" max="3" step="0.25" value={zoom} aria-label="同步放大两张图"
-          onChange={event => {
-            const next = Number(event.target.value);
-            setZoom(next);
-            if (next <= 1) setOrigin(centered);
-          }} />
+          onChange={event => changeZoom(Number(event.target.value))} />
         <output className="mono">{zoom}×</output>
       </label>
       <div className="wish-duel-actions">

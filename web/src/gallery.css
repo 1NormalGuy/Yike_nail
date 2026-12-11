@@ -29,6 +29,11 @@
 .gallery-filter-chip span:not(.swatch) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .gallery-filter-chip svg { flex: 0 0 auto; }
 
+.masonry-region { position: relative; }
+.gallery-sentinel {
+  position: absolute; inset: auto 0 0; width: 100%; height: 1px;
+  visibility: hidden; pointer-events: none; overflow-anchor: none;
+}
 .card-visual .card-curator { right: auto; left: 8px; color: var(--accent-rose-ink); }
 .masonry > .masonry-item { --card-height: 0; }
 

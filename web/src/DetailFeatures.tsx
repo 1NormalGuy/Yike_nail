@@ -1,10 +1,18 @@
 import type { ReactNode } from 'react';
 import { imageId, type Nail, type NailImage } from './data';
 import type { ClusterCard } from './recommend';
-import { CloseButton, Dialog, Photo, WishButton } from './ui';
+import { CloseButton, Dialog, Photo, useDialogClose, WishButton } from './ui';
 import './detailFeatures.css';
 
 export type DetailPanel = 'designs';
+
+function DesignChoiceButton({ label, onClick, children }: {
+  label: string; onClick: () => void; children: ReactNode;
+}) {
+  const requestClose = useDialogClose();
+  return <button type="button" className="detail-design-open" aria-label={label}
+    onClick={() => requestClose ? requestClose(onClick) : onClick()}>{children}</button>;
+}
 
 function FeatureDialog({ title, onClose, children, notice }: {
   title: string; onClose: () => void; children: ReactNode; notice?: ReactNode;
@@ -31,9 +39,9 @@ export function DesignDrawer({ nail, cards, current, loading, onClose, onChoose,
             const selected = allImageIds.includes(imageId(current));
             const title = `设计 ${index + 1}`;
             return <li className="detail-design-card" data-current={selected} key={clusterKey}>
-              <button type="button" className="detail-design-open" aria-label={`查看${title}`} onClick={() => onChoose(image)}>
+              <DesignChoiceButton label={`查看${title}`} onClick={() => onChoose(image)}>
                 <Photo image={image} preferPreview alt={`${nail.title} · ${title}`} />
-              </button>
+              </DesignChoiceButton>
               <div className="detail-design-caption">
                 <span>{title}{selected && <small>当前款</small>}</span>
                 <WishButton wished={isWished(image)} target={title} onClick={() => onWish(image)} />

@@ -16,15 +16,32 @@
   transition: none;
 }
 
-.detail-dialog .detail-article.is-swapping {
+.detail-dialog .detail-article:focus { outline: none; }
+.detail-dialog .detail-article.is-swapping .detail-footer {
   animation: detail-swap 180ms var(--ease-spring);
 }
 @keyframes detail-swap {
   from { opacity: 0; transform: translate3d(0, 6px, 0); }
   to { opacity: 1; transform: none; }
 }
+.detail-dialog .detail-swap-outgoing {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  border-radius: var(--radius-md);
+  background: var(--bg-almond);
+  pointer-events: none;
+  z-index: 2;
+  animation: detail-swap-out 180ms var(--ease-spring) forwards;
+}
+@keyframes detail-swap-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
 
-.detail-dialog .detail-note-preview {
+.detail-dialog .detail-note-preview[data-ready="true"] {
   transition: max-height var(--dur-spatial) var(--ease-spring);
 }
 
@@ -37,8 +54,18 @@
 
 .detail-dialog .thumb img { object-fit: cover; }
 
-.detail-dialog .detail-note-preview[data-long="true"][data-expanded="false"] {
-  mask-image: linear-gradient(180deg, black 62%, transparent);
+.detail-dialog .detail-note-preview[data-long="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 2.2em;
+  pointer-events: none;
+  background: linear-gradient(180deg, transparent, var(--bg-surface));
+  opacity: 1;
+  transition: opacity var(--dur-micro) var(--ease-micro);
+}
+.detail-dialog .detail-note-preview[data-long="true"][data-expanded="true"]::after {
+  opacity: 0;
 }
 
 .detail-dialog .detail-image-tools .detail-share-button { margin-inline-start: auto; }
@@ -191,6 +218,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .detail-dialog .zoom-image, .detail-dialog .detail-note-preview { transition: none; }
-  .detail-dialog .detail-article.is-swapping { animation: none; }
+  .detail-dialog .zoom-image, .detail-dialog .detail-note-preview,
+  .detail-dialog .detail-note-preview[data-long="true"]::after,
+  .detail-dialog .detail-similar-card { transition: none; }
+  .detail-dialog .detail-similar-card:hover { transform: none; }
+  .detail-dialog .detail-article.is-swapping .detail-footer,
+  .detail-dialog .detail-swap-outgoing { animation: none; }
 }

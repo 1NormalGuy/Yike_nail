@@ -77,7 +77,7 @@
 }
 .feed-home .swipe-picture .photo.loaded img { transition-duration: 0s; }
 @media (prefers-reduced-motion: no-preference) {
-  .feed-home .swipe-stack[data-sliding] .swipe-card { transition-duration: 180ms; }
+  .feed-home .swipe-stack[data-sliding] .swipe-card { transition-duration: var(--dur-settle); }
 }
 @media (pointer: coarse) and (prefers-reduced-motion: no-preference) {
   .feed-home .swipe-stack[data-sliding="advance"] .swipe-card { transition-duration: 160ms; }

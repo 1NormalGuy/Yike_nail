@@ -15,9 +15,11 @@ const DesignDrawer = lazy(() => import('./DetailFeatures').then(module => ({ def
 
 function NotePreview({ text }: { text: string }) {
   const id = useId();
+  const previewRef = useRef<HTMLDivElement>(null);
   const paragraph = useRef<HTMLParagraphElement>(null);
   const [expanded, setExpanded] = useState(false);
   const [settled, setSettled] = useState(false);
+  const [ready, setReady] = useState(false);
   const [heights, setHeights] = useState<{ collapsed: number; full: number }>();
 
   useLayoutEffect(() => {
@@ -30,9 +32,13 @@ function NotePreview({ text }: { text: string }) {
       setHeights(full > collapsed + 1 ? { collapsed, full } : undefined);
     };
     measure();
+    const frame = window.requestAnimationFrame(() => setReady(true));
     const observer = new ResizeObserver(measure);
     observer.observe(element);
-    return () => observer.disconnect();
+    return () => {
+      window.cancelAnimationFrame(frame);
+      observer.disconnect();
+    };
   }, [text]);
 
   const long = Boolean(heights);
@@ -41,7 +47,8 @@ function NotePreview({ text }: { text: string }) {
     : undefined;
 
   return <div className="detail-note">
-    <div id={id} className="detail-note-preview" data-expanded={expanded} data-long={long} style={style}
+    <div id={id} ref={previewRef} className="detail-note-preview" data-expanded={expanded} data-long={long}
+      data-ready={ready || undefined} style={style}
       onTransitionEnd={event => {
         if (event.target === event.currentTarget && event.propertyName === 'max-height' && expanded) setSettled(true);
       }}>
@@ -49,13 +56,18 @@ function NotePreview({ text }: { text: string }) {
     </div>
     {long && <button type="button" className="text-button" aria-controls={id} aria-expanded={expanded}
       onClick={() => {
-        if (expanded && heights && settled) {
-          const preview = paragraph.current?.parentElement;
-          if (preview) {
+        const preview = previewRef.current;
+        if (preview && heights) {
+          const liveHeight = Math.ceil(preview.getBoundingClientRect().height);
+          if (expanded && settled) {
             preview.style.maxHeight = `${heights.full}px`;
+            void preview.offsetHeight;
+          } else if (liveHeight > 0) {
+            preview.style.maxHeight = `${liveHeight}px`;
             void preview.offsetHeight;
           }
         }
+        setReady(true);
         setSettled(false);
         setExpanded(!expanded);
       }}>{expanded ? '收起正文' : '展开全部'}</button>}
@@ -78,6 +90,7 @@ export function Detail(props: DetailProps) {
   const [dialogEntered, setDialogEntered] = useState(false);
   const [shareCopied, setShareCopied] = useState(false);
   const [selectedForDrawer, setSelectedForDrawer] = useState(startImage);
+  const [swapHandoff, setSwapHandoff] = useState<{ key: string; fromSrc: string; keyboard: boolean }>();
   const closeRef = useRef(onClose);
   const zoomedRef = useRef(false);
   const resetZoomRef = useRef<() => void>(() => {});
@@ -101,8 +114,8 @@ export function Detail(props: DetailProps) {
 
   return <><Dialog title={nail.title}
     onClose={() => closeRef.current()}
-    canDismiss={() => {
-      if (zoomedRef.current) {
+    canDismiss={source => {
+      if (source === 'dismiss' && zoomedRef.current) {
         resetZoomRef.current();
         return false;
       }
@@ -118,6 +131,7 @@ export function Detail(props: DetailProps) {
     onEnterEnd={() => setDialogEntered(true)} className={`detail-dialog${dialogEntered ? '' : ' detail-opening'}`}>
     <div ref={dialogProbe} style={{ display: 'none' }} aria-hidden="true" />
     <DetailBody key={nail.id} {...props} designs={designs} hydrated={dialogEntered}
+      swapHandoff={swapHandoff} onPrepareSwap={setSwapHandoff}
       onShareCopiedChange={setShareCopied}
       onCurrentImageChange={setSelectedForDrawer}
       onRegisterControls={(closeAction, isZoomed, resetZoom) => {
@@ -139,9 +153,11 @@ export function Detail(props: DetailProps) {
 
 function DetailBody({ nail, startImage, vision, libraryItems, loadingAlbum, onRetryAlbum, loadingNote, onRetryNote,
   isWished, isPhotoWished, onClose, onWish, onWishPhoto, onSelectSimilar, onPlay, onTag, onImageChange,
-  panel: activePanel, onPanelChange, designs, hydrated, onShareCopiedChange, onCurrentImageChange, onRegisterControls }: DetailProps & {
+  panel: activePanel, onPanelChange, designs, hydrated, swapHandoff, onPrepareSwap, onShareCopiedChange, onCurrentImageChange, onRegisterControls }: DetailProps & {
   designs: ReturnType<typeof buildClusterCandidates>;
   hydrated: boolean;
+  swapHandoff?: { key: string; fromSrc: string; keyboard: boolean };
+  onPrepareSwap: (meta: { key: string; fromSrc: string; keyboard: boolean }) => void;
   onShareCopiedChange: (copied: boolean) => void;
   onCurrentImageChange: (image: NailImage) => void;
   onRegisterControls: (closeAction: () => void, isZoomed: boolean, resetZoom: () => void) => void;
@@ -151,6 +167,11 @@ function DetailBody({ nail, startImage, vision, libraryItems, loadingAlbum, onRe
   const index = Math.max(0, nail.images.findIndex(image => imageId(image) === selectedId));
   const image = nail.images[index];
   const [share, setShare] = useState<{ copied: boolean; url: string }>();
+  const [outgoingSrc, setOutgoingSrc] = useState(() =>
+    hydrated && !matchMedia('(prefers-reduced-motion: reduce)').matches && swapHandoff?.key === `${nail.id}:${imageId(startImage)}`
+      ? swapHandoff.fromSrc
+      : '');
+  const articleRef = useRef<HTMLElement>(null);
   const carousel = useRef<HTMLDivElement>(null);
   const currentIndex = useRef(index);
   const imageChange = useRef<{ timer: number; image: NailImage } | undefined>(undefined);
@@ -158,6 +179,25 @@ function DetailBody({ nail, startImage, vision, libraryItems, loadingAlbum, onRe
   const isZoomed = zoom.view.scale > 1;
 
   useLayoutEffect(() => { currentIndex.current = index; onCurrentImageChange(image); }, [index, image, onCurrentImageChange]);
+
+  useLayoutEffect(() => {
+    if (!swapping) return;
+    const isKeyboard = Boolean(swapHandoff?.key === `${nail.id}:${imageId(startImage)}` && swapHandoff.keyboard);
+    const target = isKeyboard
+      ? carousel.current?.querySelector<HTMLElement>('.zoom-frame[tabindex="0"]') ?? articleRef.current
+      : articleRef.current;
+    if (target && (!document.activeElement || !document.activeElement.closest('.detail-dialog'))) {
+      target.focus({ preventScroll: true });
+    }
+    // Run only once on swap mount for the incoming nail ID.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nail.id]);
+
+  useEffect(() => {
+    if (!outgoingSrc) return;
+    const timer = window.setTimeout(() => setOutgoingSrc(''), 200);
+    return () => window.clearTimeout(timer);
+  }, [outgoingSrc]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -324,7 +364,7 @@ function DetailBody({ nail, startImage, vision, libraryItems, loadingAlbum, onRe
   }, [hydrated, image, libraryItems, nail, onSelectSimilar, vision]);
   const { x, y, scale, origin } = zoom.view;
   const imageTransform = origin ? `scale(${scale})` : `translate3d(${x}px, ${y}px, 0) scale(${scale})`;
-  return <article className={`detail-article${swapping ? ' is-swapping' : ''}`}>
+  return <article ref={articleRef} tabIndex={-1} className={`detail-article${swapping ? ' is-swapping' : ''}`}>
     <div className="detail-media">
       <div className="detail-frame">
         <div className="detail-carousel" ref={carousel} data-zoomed={isZoomed} aria-label="美甲图片"
@@ -352,6 +392,8 @@ function DetailBody({ nail, startImage, vision, libraryItems, loadingAlbum, onRe
             </button>;
           })}
         </div>
+        {outgoingSrc && <img className="detail-swap-outgoing" src={outgoingSrc} alt="" aria-hidden="true"
+          onAnimationEnd={() => setOutgoingSrc('')} />}
         <button type="button" className="icon-button zoom-indicator" aria-pressed={isZoomed}
           aria-label={isZoomed ? '缩小图片' : '放大图片'} onClick={() => zoom.toggle()}>
           <IconSwap second={isZoomed} firstIcon={<Maximize2 size={18} />} secondIcon={<Minimize2 size={18} />} />
@@ -412,7 +454,12 @@ function DetailBody({ nail, startImage, vision, libraryItems, loadingAlbum, onRe
             const badge = cardLabels?.usable
               ? [cardLabels.colors[0], cardLabels.luster[0] || cardLabels.craft[0]].filter(Boolean).join(' · ')
               : card.nail.taxonomy.styles[0];
-            return <li key={card.clusterKey} className="detail-similar-card">
+            const warmSimilar = () => {
+              warmPhoto(feedPhotoAsset(card.image));
+              warmPhoto(photoAsset(card.image));
+            };
+            return <li key={card.clusterKey} className="detail-similar-card"
+              onPointerEnter={warmSimilar} onFocus={warmSimilar} onTouchStart={warmSimilar}>
               <div className="detail-similar-visual">
                 <Photo image={card.image} preferPreview alt={card.nail.title} priority="low" />
                 {onWishPhoto && isPhotoWished && <WishButton className="card-heart"
@@ -421,7 +468,14 @@ function DetailBody({ nail, startImage, vision, libraryItems, loadingAlbum, onRe
               </div>
               <div className="detail-similar-caption">
                 <button type="button" className="detail-similar-open" aria-label={`查看相似款式 · ${card.nail.title}`}
-                  onClick={() => {
+                  onClick={event => {
+                    const liveSrc = carousel.current?.querySelector<HTMLImageElement>('.zoom-frame[aria-hidden="false"] img')?.currentSrc
+                      || feedPhotoAsset(image);
+                    onPrepareSwap({
+                      key: `${card.nail.id}:${imageId(card.image)}`,
+                      fromSrc: liveSrc,
+                      keyboard: event.detail === 0,
+                    });
                     carousel.current?.closest('.dialog-inner')?.scrollTo({ top: 0 });
                     onSelectSimilar?.(card.nail, card.image);
                   }}>

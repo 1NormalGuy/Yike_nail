@@ -8,7 +8,7 @@ import {
 import { buildGalleryIndex, extendGalleryCatalog, galleryMatches } from './gallerySearch';
 import { colorSwatches, photoPalette, type PhotoVision } from './photoVision';
 import type { VisionIndex } from './recommend';
-import { BrowseHeader, CloseButton, CountBadge, Dialog, EmptyArt, Palette, Photo, SourceLink, Swatch, TagOptions, warmPhoto, WishButton } from './ui';
+import { BrowseHeader, CloseButton, CountBadge, Dialog, EmptyArt, MOTION_EASE, Palette, Photo, SourceLink, Swatch, TagOptions, useDialogClose, warmPhoto, WishButton } from './ui';
 import { useWishPriority, WishDecisions, type WishDecisionPanel } from './WishDecisions';
 import './gallery.css';
 
@@ -110,6 +110,16 @@ function Skeleton() {
 type GallerySelection = Pick<Filters, 'taxonomy' | 'colors' | 'expand'>;
 const filterGroups = ['colors', ...dimensions] as const;
 
+function FilterSheetApply({ count, shownUnit, onApply }: {
+  count: number; shownUnit: string; onApply: () => void;
+}) {
+  const requestClose = useDialogClose();
+  return <button type="button" className="button primary" disabled={!count}
+    onClick={() => requestClose ? requestClose(onApply) : onApply()}>
+    {count ? `查看 ${count} ${shownUnit}结果` : '暂无匹配，试试减少条件'}
+  </button>;
+}
+
 function FilterSheet({ catalog, colorLabels, initial, countMatches, unit, wish, onApply, onClose }: {
   catalog: Catalog; colorLabels: string[]; initial: Filters; countMatches: (draft: GallerySelection) => number;
   unit: string; wish: boolean; onApply: (draft: GallerySelection) => void; onClose: () => void;
@@ -147,9 +157,7 @@ function FilterSheet({ catalog, colorLabels, initial, countMatches, unit, wish, 
     <footer className="filter-sheet-footer">
       <button type="button" className="text-button" disabled={!hasDraft}
         onClick={() => setDraft({ taxonomy: emptyTaxonomy(), colors: [], expand: false })}>清空筛选</button>
-      <button type="button" className="button primary" disabled={!count} onClick={() => onApply(draft)}>
-        {count ? `查看 ${count} ${shownUnit}结果` : '暂无匹配，试试减少条件'}
-      </button>
+      <FilterSheetApply count={count} shownUnit={shownUnit} onApply={() => onApply(draft)} />
     </footer>
   </Dialog>;
 }
@@ -173,8 +181,8 @@ function useMasonry() {
     const pending = new Map<Element, number>();
     let frame = 0;
     const resize = new ResizeObserver(entries => {
-      for (const { target, borderBoxSize } of entries) {
-        pending.set(target, borderBoxSize?.[0]?.blockSize ?? target.getBoundingClientRect().height);
+      for (const { target } of entries) {
+        pending.set(target, target.getBoundingClientRect().height);
       }
       if (!frame) frame = window.requestAnimationFrame(() => {
         frame = 0;
@@ -214,7 +222,7 @@ export const Gallery = memo(function Gallery({ data, vision, noteSearch, error, 
   onFilters: (filters: Filters) => void; onOpen: (nail: Nail, image: NailImage) => void;
   onWish: (nail: Nail, image: NailImage) => void; galleryRef: Ref<GalleryHandle>;
   onScopeChange: (wish: boolean) => void; onShuffle: (first: string, wish: boolean) => void;
-  wishTools?: ReactNode; onRecordWish?: (nail: Nail, image: NailImage) => void;
+  wishTools?: ReactNode; onRecordWish?: (nail: Nail, image: NailImage) => Promise<boolean> | boolean;
   decisionPanel?: WishDecisionPanel; onDecisionPanel?: (panel?: WishDecisionPanel) => void;
 }) {
   const [filterOpen, setFilterOpen] = useState(false);
@@ -230,42 +238,88 @@ export const Gallery = memo(function Gallery({ data, vision, noteSearch, error, 
   const restoreScroll = useRef(list?.scroll ?? 0);
   const restored = useRef(false);
   const stampFlight = useRef<Animation>(undefined);
+  const stampScrollCancel = useRef<(() => void) | undefined>(undefined);
+  const inFlightStamps = useRef(new Set<string>());
   const observeCard = useMasonry();
   const { priority, pin } = useWishPriority();
 
-  useEffect(() => () => stampFlight.current?.cancel(), []);
-
-  function celebrateStamp(image: NailImage, trigger?: HTMLElement) {
-    if (!trigger || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    const targetButton = document.querySelector<HTMLElement>('[data-journal-archive]');
-    const bead = document.querySelector<HTMLElement>('.stamp-flight');
-    if (!targetButton || !bead || typeof bead.animate !== 'function') return;
-    const origin = trigger.getBoundingClientRect();
-    const destination = targetButton.getBoundingClientRect();
-    const from = [origin.x + origin.width / 2, origin.y + origin.height / 2];
-    const to = [destination.x + destination.width / 2, destination.y + destination.height / 2];
-    const bend = [(from[0] + to[0]) * 0.5, Math.min(from[1], to[1]) - 44];
-    bead.style.setProperty('--swatch', image.dominantColor || '#AD4B54');
+  useEffect(() => () => {
     stampFlight.current?.cancel();
-    const frames = Array.from({ length: 9 }, (_, step) => {
-      const t = step / 8;
-      const point = from.map((value, i) => (1 - t) ** 2 * value + 2 * (1 - t) * t * bend[i] + t ** 2 * to[i]);
-      return {
-        transform: `translate3d(${point[0]}px,${point[1]}px,0) translate(-50%,-50%) rotate(${t * 36 - 18}deg) scale(${1.05 - t * 0.55})`,
-        opacity: t < 0.78 ? Math.min(1, 0.25 + t * 5) : (1 - t) * 4.5,
+    stampScrollCancel.current?.();
+  }, []);
+
+  function celebrateStamp(image: NailImage, origin: DOMRect) {
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const bead = document.querySelector<HTMLElement>('.stamp-flight');
+    if (!bead || typeof bead.animate !== 'function') return;
+    window.requestAnimationFrame(() => {
+      const headerBottom = document.querySelector('.site-header')?.getBoundingClientRect().bottom ?? 56;
+      const archiveButton = document.querySelector<HTMLElement>('[data-journal-archive]');
+      const archiveRect = archiveButton?.getBoundingClientRect();
+      const archiveVisible = Boolean(
+        archiveRect && archiveRect.width > 0
+        && archiveRect.bottom > headerBottom + 8
+        && archiveRect.top < window.innerHeight - 16
+        && archiveRect.left >= 0
+        && archiveRect.right <= window.innerWidth,
+      );
+      const toastEl = document.querySelector<HTMLElement>('.gallery-toast[data-in-browse] .toast');
+      const toastRect = toastEl?.getBoundingClientRect();
+      const targetEl = archiveVisible ? archiveButton! : toastEl;
+      const to = archiveVisible && archiveRect
+        ? [archiveRect.x + archiveRect.width / 2, archiveRect.y + archiveRect.height / 2]
+        : toastRect && toastRect.width > 0
+          ? [toastRect.x + toastRect.width / 2, toastRect.y + toastRect.height / 2]
+          : [window.innerWidth / 2, Math.max(headerBottom + 24, 72)];
+      const from = [origin.x + origin.width / 2, origin.y + origin.height / 2];
+      const bend = [(from[0] + to[0]) * 0.5, Math.min(from[1], to[1]) - 44];
+      bead.style.setProperty('--swatch', image.dominantColor || '#AD4B54');
+      stampScrollCancel.current?.();
+      stampFlight.current?.cancel();
+      const frames = Array.from({ length: 9 }, (_, step) => {
+        const t = step / 8;
+        const point = from.map((value, i) => (1 - t) ** 2 * value + 2 * (1 - t) * t * bend[i] + t ** 2 * to[i]);
+        return {
+          transform: `translate3d(${point[0]}px,${point[1]}px,0) translate(-50%,-50%) rotate(${t * 36 - 18}deg) scale(${1.05 - t * 0.55})`,
+          opacity: t < 0.78 ? Math.min(1, 0.25 + t * 5) : (1 - t) * 4.5,
+        };
+      });
+      const animation = bead.animate(frames, { duration: 360, easing: 'cubic-bezier(.22, .68, .36, 1)' });
+      stampFlight.current = animation;
+      const detachScroll = () => {
+        window.removeEventListener('scroll', onScroll);
+        stampScrollCancel.current = undefined;
+      };
+      const onScroll = () => {
+        detachScroll();
+        animation.cancel();
+      };
+      stampScrollCancel.current = detachScroll;
+      window.addEventListener('scroll', onScroll, { passive: true });
+      animation.oncancel = detachScroll;
+      animation.onfinish = () => {
+        detachScroll();
+        if (targetEl?.isConnected && typeof targetEl.animate === 'function') {
+          targetEl.animate([
+            { transform: 'scale(1)' },
+            { transform: 'scale(1.05)', offset: 0.45 },
+            { transform: 'scale(1)' },
+          ], { duration: 180, easing: MOTION_EASE.spring });
+        }
       };
     });
-    const animation = bead.animate(frames, { duration: 360, easing: 'cubic-bezier(.22, .68, .36, 1)' });
-    stampFlight.current = animation;
-    animation.onfinish = () => {
-      if (targetButton.isConnected && typeof targetButton.animate === 'function') {
-        targetButton.animate([
-          { transform: 'scale(1)' },
-          { transform: 'scale(1.05)', offset: 0.45 },
-          { transform: 'scale(1)' },
-        ], { duration: 180, easing: 'cubic-bezier(.22, 1, .36, 1)' });
-      }
-    };
+  }
+
+  async function handleRecordWish(key: string, nail: Nail, image: NailImage, trigger?: HTMLElement) {
+    if (!onRecordWish || inFlightStamps.current.has(key)) return;
+    const origin = trigger?.getBoundingClientRect();
+    inFlightStamps.current.add(key);
+    try {
+      const ok = await onRecordWish(nail, image);
+      if (ok && origin) celebrateStamp(image, origin);
+    } finally {
+      inFlightStamps.current.delete(key);
+    }
   }
 
   const sortByRelevance = !galleryOrder.shuffled
@@ -445,6 +499,7 @@ export const Gallery = memo(function Gallery({ data, vision, noteSearch, error, 
     </div>
   </div>;
 
+  const autoPaging = typeof window !== 'undefined' && 'IntersectionObserver' in window;
   return <>
     <a className="skip-link" href="#gallery-content">跳到美甲列表</a>
     <BrowseHeader scrolled={scrolled} below={searchPanel} wishCount={wishes.size} wishActive={filters.wish} onHome={onHome}
@@ -498,18 +553,20 @@ export const Gallery = memo(function Gallery({ data, vision, noteSearch, error, 
           <button type="button" className="text-button" onClick={clearFilters}>清空</button>
         </div>}
         {cards.length > 0 ? <>
-          <div className="masonry" aria-label="美甲款式">
-            {cards.slice(0, limit).map(({ nail, image, key, visual }, index) => <NailCard key={key}
-              nail={nail} image={image} visual={visual} wished={wishes.has(key)} showSource={filters.wish}
-              priority={key === priorityKey} onRecord={filters.wish && onRecordWish ? trigger => {
-                celebrateStamp(image, trigger);
-                onRecordWish(nail, image);
-              } : undefined}
-              onWish={() => onWish(nail, image)} onOpen={() => onOpen(nail, image)}
-              eager={index < 8} highPriority={index < 4} observeCard={observeCard} />)}
+          <div className="masonry-region">
+            <div className="masonry" aria-label="美甲款式">
+              {cards.slice(0, limit).map(({ nail, image, key, visual }, index) => <NailCard key={key}
+                nail={nail} image={image} visual={visual} wished={wishes.has(key)} showSource={filters.wish}
+                priority={key === priorityKey} onRecord={filters.wish && onRecordWish ? trigger => {
+                  void handleRecordWish(key, nail, image, trigger);
+                } : undefined}
+                onWish={() => onWish(nail, image)} onOpen={() => onOpen(nail, image)}
+                eager={index < 8} highPriority={index < 4} observeCard={observeCard} />)}
+            </div>
+            {limit < cards.length && autoPaging && <div ref={sentinel} className="gallery-sentinel" aria-hidden="true" />}
           </div>
-          {limit < cards.length && <div ref={sentinel} className="load-more">
-            <button type="button" className="button" onClick={() => setLimit(limit + PAGE_SIZE)}>加载更多</button>
+          {limit < cards.length && !autoPaging && <div className="load-more">
+            <button type="button" className="button" onClick={() => setLimit(count => count + PAGE_SIZE)}>加载更多</button>
           </div>}
         </> : <div className="empty">
           <EmptyArt />

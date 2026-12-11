@@ -3,19 +3,7 @@ import { Heart, Images, Play, Undo2, X } from 'lucide-react';
 import { feedPhotoAsset, imageId, photoAsset, wishedByStudio, type NailImage } from './data';
 import { VISION_VOCAB, type ClusterCard, type RatedAction, type VisionVocab } from './recommend';
 import type { CardRating } from './swipe';
-import { Photo } from './ui';
-
-function pulseOpinion(button: HTMLButtonElement, positive: boolean) {
-  const icon = button.querySelector('svg');
-  if (!icon || matchMedia('(prefers-reduced-motion: reduce)').matches || typeof icon.animate !== 'function') return;
-  icon.getAnimations().forEach(animation => animation.cancel());
-  icon.animate(
-    positive
-      ? [{ transform: 'scale(1)' }, { transform: 'scale(1.22)', offset: 0.42 }, { transform: 'scale(1)' }]
-      : [{ transform: 'scale(1)' }, { transform: 'scale(.86)', offset: 0.45 }, { transform: 'scale(1)' }],
-    { duration: positive ? 190 : 150, easing: 'cubic-bezier(.22, .88, .34, 1)' },
-  );
-}
+import { Photo, pulseIcon } from './ui';
 
 function FeedPhoto({ image, alt, active, source, onSettled }: {
   image: NailImage; alt: string; active: boolean; source: string;
@@ -89,12 +77,12 @@ export const FeedCard = memo(function FeedCard({ card, position, rating, vocab =
           disabled={!canStepBack} onClick={onStepBack}><Undo2 size={16} /></button>}
         <button type="button" className="icon-button swipe-dislike" aria-label="不喜欢" title="不喜欢"
           aria-pressed={rating === 'dislike'} onClick={event => {
-            pulseOpinion(event.currentTarget, false);
+            pulseIcon(event.currentTarget.querySelector('svg'), false);
             onRate?.('dislike');
           }}><X size={17} /></button>
         <button type="button" className="icon-button swipe-like" aria-label="喜欢" title="喜欢" aria-pressed={rating === 'like'}
           onClick={event => {
-            pulseOpinion(event.currentTarget, rating !== 'like');
+            pulseIcon(event.currentTarget.querySelector('svg'), rating !== 'like');
             onRate?.('like');
           }}><Heart size={20} fill={rating === 'like' ? 'currentColor' : 'none'} /></button>
       </div>}

@@ -20,16 +20,8 @@ interface Form {
 
 interface Saved { revision: string; form: Form & { wishlisted?: boolean } }
 
-export function Editor({ nail, catalog, vision, onClose, onSave }: {
-  nail: Nail; catalog: Catalog; vision?: VisionIndex; onClose: () => void; onSave: (saved: Nail) => void;
-}) {
-  const key = `yike-editor:${nail.id}`;
-  const [saved] = useState(() => getStored<Saved | null>(key, null));
-  const restored = saved?.revision === nail.updatedAt;
-  const [form, setForm] = useState<Form>(() => restored ? {
-    ...saved.form,
-    imageWishes: saved.form.imageWishes ?? (saved.form.wishlisted && nail.images[0] ? [nail.images[0].src] : []),
-  } : {
+function initialFormFromNail(nail: Nail): Form {
+  return {
     title: nail.title,
     noteText: nail.noteText,
     order: nail.images.map(image => image.src),
@@ -39,12 +31,25 @@ export function Editor({ nail, catalog, vision, onClose, onSave }: {
     palette: nail.palette,
     customTags: nail.customTags,
     imageWishes: nail.images.filter(image => wishedByStudio(nail, image)).map(image => image.src),
-  });
+  };
+}
+
+export function Editor({ nail, catalog, vision, onClose, onSave }: {
+  nail: Nail; catalog: Catalog; vision?: VisionIndex; onClose: () => void; onSave: (saved: Nail) => void;
+}) {
+  const key = `yike-editor:${nail.id}`;
+  const [saved] = useState(() => getStored<Saved | null>(key, null));
+  const restored = saved?.revision === nail.updatedAt;
+  const [showRestored, setShowRestored] = useState(restored);
+  const [form, setForm] = useState<Form>(() => restored ? {
+    ...saved.form,
+    imageWishes: saved.form.imageWishes ?? (saved.form.wishlisted && nail.images[0] ? [nail.images[0].src] : []),
+  } : initialFormFromNail(nail));
   const [tag, setTag] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
   const [aiNotice, setAiNotice] = useState('');
-  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<'discard' | 'reset' | null>(null);
   const drag = useRef('');
   const changed = useRef(restored);
   const media = new Map(nail.images.map(image => [image.src, image]));
@@ -136,22 +141,31 @@ export function Editor({ nail, catalog, vision, onClose, onSave }: {
   }
 
   function discard() {
+    if (busy) return;
     setError('');
     try {
       localStorage.removeItem(key);
-      onClose();
+      if (confirmAction === 'reset') {
+        changed.current = false;
+        setShowRestored(false);
+        setAiNotice('');
+        setForm(initialFormFromNail(nail));
+      } else {
+        onClose();
+      }
     } catch (error) {
       setError(message(error));
     } finally {
-      setConfirmDiscard(false);
+      setConfirmAction(null);
     }
   }
 
-  return <Dialog onClose={() => { if (!busy) onClose(); }} title="编辑美甲" className="editor-dialog studio-dialog">
+  return <Dialog canDismiss={() => !busy} onClose={() => { if (!busy) onClose(); }} title="编辑美甲" className="editor-dialog studio-dialog">
     <CloseButton onClose={() => { if (!busy) onClose(); }} />
     <header className="editor-header">
       <h2>编辑美甲</h2>
-      {restored && <p className="editor-restored-note">已恢复上次未保存的编辑。<button type="button" className="text-button" onClick={() => setConfirmDiscard(true)}>还原为原帖</button></p>}
+      {showRestored && <p className="editor-restored-note">已恢复上次未保存的编辑。<button type="button" className="text-button"
+        disabled={Boolean(busy)} onClick={() => { if (!busy) setConfirmAction('reset'); }}>还原为原帖</button></p>}
     </header>
     <div className="editor-scroll">
       {nail.sourceType === 'video_cover' && <p className="alert info">这是视频笔记，只保存封面图。</p>}
@@ -243,18 +257,21 @@ export function Editor({ nail, catalog, vision, onClose, onSave }: {
       {error && <p className="alert danger" role="alert">{error}</p>}
       <div className="editor-actions">
         <span className="muted" role="status">{busy}</span>
-        <button className="text-button" type="button" disabled={Boolean(busy)} onClick={() => setConfirmDiscard(true)}>放弃</button>
+        <button className="text-button" type="button" disabled={Boolean(busy)} onClick={() => { if (!busy) setConfirmAction('discard'); }}>放弃</button>
         <button className="button primary" type="button" disabled={Boolean(busy) || !images.length}
           onClick={() => void save()}>保存修改</button>
       </div>
     </footer>
-    {confirmDiscard && <Dialog title="放弃编辑" className="small-dialog studio-dialog" onClose={() => setConfirmDiscard(false)}>
-      <CloseButton onClose={() => setConfirmDiscard(false)} />
-      <h2>放弃本次编辑？</h2>
+    {confirmAction && <Dialog title={confirmAction === 'reset' ? '还原为原帖' : '放弃编辑'} className="small-dialog studio-dialog"
+      canDismiss={() => !busy} onClose={() => { if (!busy) setConfirmAction(null); }}>
+      <CloseButton onClose={() => { if (!busy) setConfirmAction(null); }} />
+      <h2>{confirmAction === 'reset' ? '还原为原帖内容？' : '放弃本次编辑？'}</h2>
       <p className="muted">这次未保存的修改会被清除。</p>
       <div className="dialog-actions">
-        <button type="button" className="button" onClick={() => setConfirmDiscard(false)}>继续编辑</button>
-        <button type="button" className="button primary" onClick={discard}>确认放弃</button>
+        <button type="button" className="button" disabled={Boolean(busy)} onClick={() => setConfirmAction(null)}>继续编辑</button>
+        <button type="button" className="button primary" disabled={Boolean(busy)} onClick={discard}>
+          {confirmAction === 'reset' ? '确认还原' : '确认放弃'}
+        </button>
       </div>
     </Dialog>}
   </Dialog>;

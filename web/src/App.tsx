@@ -137,8 +137,22 @@ export function App({ loadHeadingFont, onStartupReady }: { loadHeadingFont: () =
   const wishState = useRef(wishes);
   const stamping = useRef(new Set<string>());
   const feedbackState = useRef(feedback);
+  const noticeRef = useRef<Notice | undefined>(undefined);
+  noticeRef.current = notice;
   const announce = useCallback((message: string, undo?: () => void, duration?: number) => {
-    setNotice({ message, undo, duration });
+    const next = { message, undo, duration };
+    noticeRef.current = next;
+    setNotice(next);
+  }, []);
+  const dismissNotice = useCallback(() => {
+    if (!noticeRef.current) return;
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      noticeRef.current = undefined;
+      setNotice(undefined);
+      setToastLeaving(false);
+      return;
+    }
+    setToastLeaving(true);
   }, []);
   const journalOpen = Boolean(route.journal && !route.nailId);
   const photoIndex = useMemo(() => {
@@ -352,23 +366,19 @@ export function App({ loadHeadingFont, onStartupReady }: { loadHeadingFont: () =
   useEffect(() => {
     if (!notice) { setToastLeaving(false); return; }
     setToastLeaving(false);
-    let clearTimer: number | undefined;
-    const timeout = window.setTimeout(() => {
-      if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
-        setNotice(undefined);
-        return;
-      }
-      setToastLeaving(true);
-      clearTimer = window.setTimeout(() => {
-        setNotice(undefined);
-        setToastLeaving(false);
-      }, 130);
-    }, notice.duration ?? 2400);
-    return () => {
-      window.clearTimeout(timeout);
-      window.clearTimeout(clearTimer);
-    };
-  }, [notice]);
+    const timeout = window.setTimeout(dismissNotice, notice.duration ?? 2400);
+    return () => window.clearTimeout(timeout);
+  }, [dismissNotice, notice]);
+
+  useEffect(() => {
+    if (!toastLeaving) return;
+    const clearTimer = window.setTimeout(() => {
+      noticeRef.current = undefined;
+      setNotice(undefined);
+      setToastLeaving(false);
+    }, 130);
+    return () => window.clearTimeout(clearTimer);
+  }, [toastLeaving]);
 
   const retry = useCallback(() => {
     setError(false);
@@ -579,16 +589,19 @@ export function App({ loadHeadingFont, onStartupReady }: { loadHeadingFont: () =
 
   async function stampWish(nail: Nail, image: NailImage) {
     const key = wishKey(nail, image);
-    if (stamping.current.has(key) || !wishState.current.includes(key)) return;
+    if (stamping.current.has(key) || !wishState.current.includes(key)) return false;
     stamping.current.add(key);
     try {
       await updateRecord(newJournalRecord(key, nail.title));
       const current = latestFeedback();
       const next = current && releaseSwipeWish(current, key);
       if (next && next !== current) persistFeedback(next);
-      if (persistWishes(wishState.current.filter(wish => wish !== key))) announce('已盖章，收进已做过手账');
+      if (!persistWishes(wishState.current.filter(wish => wish !== key))) return false;
+      announce('已盖章，收进已做过手账');
+      return true;
     } catch {
       announce('盖章失败，请重试');
+      return false;
     } finally {
       stamping.current.delete(key);
     }
@@ -649,10 +662,11 @@ export function App({ loadHeadingFont, onStartupReady }: { loadHeadingFont: () =
   }, [data, journal, wished]);
   const playing = route.baseView === 'feed';
   const toast = <div className="toast-region gallery-toast" data-in-browse={!route.nailId && !journalOpen || undefined} role="status">{notice && <div className="toast" data-leaving={toastLeaving || undefined}>
-    {notice.message}{notice.undo && <button type="button" className="toast-action" onClick={() => {
-      setNotice(undefined);
-      setToastLeaving(false);
-      notice.undo?.();
+    {notice.message}{notice.undo && <button type="button" className="toast-action" disabled={toastLeaving} onClick={() => {
+      if (toastLeaving) return;
+      const prev = notice;
+      prev.undo?.();
+      if (noticeRef.current === prev) dismissNotice();
     }}>撤回</button>}
   </div>}</div>;
 
