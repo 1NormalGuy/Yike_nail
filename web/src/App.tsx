@@ -688,7 +688,7 @@ export function App({ loadHeadingFont, onStartupReady }: { loadHeadingFont: () =
       data-stage-dir={stageEntering ? stageDir : undefined}>
       {!playing
         ? <Gallery data={data} vision={vision} error={error} onRetry={retry} filters={route.filters} wishes={wished}
-            noteSearch={noteSearch} onHome={goHome}
+            noteSearch={noteSearch} onHome={goHome} obscured={Boolean(detailNail && detailImage) || journalOpen}
             onRecordWish={stampWish}
             decisionPanel={route.wishDecision} onDecisionPanel={panel => panel ? openLayer({ wishDecision: panel }) : closeLayer()}
             wishTools={<>

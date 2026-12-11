@@ -456,7 +456,7 @@ function spawnDialogExitGhost(
   innerClone.addEventListener('animationend', onEnd);
 }
 
-function suppressNextClick(windowMs = 360) {
+function suppressNextClick(releaseX: number, releaseY: number, windowMs = 360) {
   const armedAt = performance.now();
   const clear = () => {
     window.removeEventListener('click', block, true);
@@ -464,8 +464,10 @@ function suppressNextClick(windowMs = 360) {
     window.clearTimeout(timer);
   };
   const block = (event: MouseEvent) => {
+    if (event.detail === 0) return;
     clear();
-    if (performance.now() - armedAt <= windowMs) {
+    if (performance.now() - armedAt <= windowMs
+      && Math.hypot(event.clientX - releaseX, event.clientY - releaseY) <= 64) {
       event.preventDefault();
       event.stopPropagation();
     }
@@ -505,7 +507,7 @@ function EdgeBack({ onBack, dialogRef, innerRef }: {
     const shouldClose = !cancelled && Boolean(start.horizontal) && freshIntent
       && (dragX >= 64 || (freshDx >= 32 && freshDx / duration >= 0.45));
     if (start.horizontal || start.caughtReturn || Math.hypot(freshDx, dy) >= 10) {
-      suppressNextClick();
+      suppressNextClick(start.lastX, start.lastY);
     }
     if (dialog) dialog.dataset.entered = 'true';
     if (shouldClose) {

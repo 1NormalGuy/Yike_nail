@@ -193,8 +193,11 @@ function useMasonry() {
       }
       if (!frame) frame = window.requestAnimationFrame(() => {
         frame = 0;
-        pending.forEach(card => { if (card.isConnected) setHeight(card, card.getBoundingClientRect()); });
+        const measurements = [...pending]
+          .filter(card => card.isConnected)
+          .map(card => [card, card.getBoundingClientRect()] as const);
         pending.clear();
+        measurements.forEach(([card, rect]) => setHeight(card, rect));
       });
     });
     observer.current = resize;
@@ -222,9 +225,9 @@ function useMasonry() {
 }
 
 export const Gallery = memo(function Gallery({ data, vision, noteSearch, error, onRetry, filters, wishes, galleryOrder, list, onFilters, onOpen,
-  onWish, galleryRef, onScopeChange, onShuffle, onHome, wishTools, onRecordWish, decisionPanel, onDecisionPanel }: {
+  onWish, galleryRef, onScopeChange, onShuffle, onHome, wishTools, onRecordWish, decisionPanel, onDecisionPanel, obscured = false }: {
   data?: { library: Library; catalog: Catalog }; vision?: VisionIndex; error: boolean; onRetry: () => void;
-  noteSearch?: Record<string, string>; onHome?: () => void;
+  noteSearch?: Record<string, string>; onHome?: () => void; obscured?: boolean;
   filters: Filters; wishes: Set<string>; galleryOrder: ReturnType<typeof newGalleryOrder>; list?: GalleryListState;
   onFilters: (filters: Filters) => void; onOpen: (nail: Nail, image: NailImage) => void;
   onWish: (nail: Nail, image: NailImage) => void; galleryRef: Ref<GalleryHandle>;
@@ -350,13 +353,13 @@ export const Gallery = memo(function Gallery({ data, vision, noteSearch, error, 
   }, []);
 
   useLayoutEffect(() => {
-    if (!data || restored.current) return;
+    if (!data || restored.current || obscured) return;
     const frame = window.requestAnimationFrame(() => {
       window.scrollTo({ top: restoreScroll.current, behavior: 'instant' });
       restored.current = true;
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [data]);
+  }, [data, obscured]);
 
   const items = data?.library.items;
   const searchIndex = useMemo(() => buildGalleryIndex(items ?? [], vision, noteSearch), [items, vision, noteSearch]);
